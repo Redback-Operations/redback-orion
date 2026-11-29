@@ -20,6 +20,7 @@ py .\\heatmappipeline.py --inputs "Data.csv:Data" --out-dir outputs
 
 """
 import os
+import ntpath
 import argparse
 import numpy as np
 import pandas as pd
@@ -289,10 +290,15 @@ def parse_inputs(pairs):
     """
     out = []
     for p in pairs:
-        if ":" in p:
-            path, label = p.split(":", 1)
+        drive, remainder = ntpath.splitdrive(p)
+
+        if ":" in remainder:
+            file_path, label = remainder.split(":", 1)
+            path = drive + file_path
         else:
-            path, label = p, os.path.splitext(os.path.basename(p))[0]
+            path = p
+            label = os.path.splitext(ntpath.basename(p))[0]
+
         out.append((path, label))
     return out
 
