@@ -31,7 +31,6 @@ Values are real output from the 5-minute timing clip (`workload_clip.mp4`, see T
   "processing_seconds": 617.7,
 
   "tracking": {
-    "status": "success",
     "video_info": {"duration": 302.08, "fps": 25, "total_frames": 7552, "resolution": [1920, 1080]},
     "tracking_results": [
       {
