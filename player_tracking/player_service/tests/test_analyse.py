@@ -22,8 +22,13 @@ VIDEO = b"fake video"
 JOB_ID = hashlib.sha256(VIDEO).hexdigest()
 
 
-def fake_run_all(video, out_dir, model, tracks_csv, tracking):
+progress_seen = []
+
+
+def fake_run_all(video, out_dir, model, tracks_csv, tracking, on_progress):
     """Stands in for run_pipeline.run_all: writes two output files, formation fails."""
+    on_progress(3, 6)
+    progress_seen.append(analyse_route.jobs[JOB_ID]["progress"])
     out = Path(out_dir)
     (out / "movement").mkdir(parents=True)
     (out / "movement" / "trajectory.mp4").write_bytes(b"")
@@ -83,10 +88,13 @@ class AnalyseRouteTests(unittest.TestCase):
     def test_job_runs_once_and_returns_the_agreed_format(self):
         reply, tasks = self.post()
         self.assertEqual(reply, {"job_id": JOB_ID, "status": "processing"})
-        self.assertEqual(self.get()["status"], "processing")
+        self.assertEqual(self.get(), {"status": "processing", "video_id": JOB_ID, "progress": 0})
 
+        progress_seen.clear()
         asyncio.run(tasks())  # what FastAPI does after sending the reply
         result = self.get()
+
+        self.assertEqual(progress_seen, [50])  # 3 of 6 steps, visible to GET while running
 
         self.assertEqual(self.tracking_runs, [JOB_ID])  # nothing saved, so tracking ran once
         self.assertEqual(list(self.uploads.iterdir()), [])  # upload deleted after the job

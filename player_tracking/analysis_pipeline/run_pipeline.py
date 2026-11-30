@@ -144,11 +144,13 @@ def stage_formation(video, tracking_json, out_video):
 
 
 def run_all(video, out_dir=None, tracks_csv=None, tracking=None,
-            model=DEFAULT_MODEL, conf=0.3, max_frames=None) -> dict:
+            model=DEFAULT_MODEL, conf=0.3, max_frames=None, on_progress=None) -> dict:
     """Run every stage on one video, write results.json and return the results.
 
     Pass tracks_csv and tracking (the /tracking JSON for the same video) to
     reuse saved tracks and skip detection, as player_service does.
+    on_progress(done, total), if given, is called after tracking and after each
+    stage, counting tracking as one of the steps (total is 6).
     """
     video = Path(video)
     out = Path(out_dir) if out_dir else ROOT / "outputs" / video.stem
@@ -187,6 +189,8 @@ def run_all(video, out_dir=None, tracks_csv=None, tracking=None,
         ("workload", lambda: stage_workload(players_csv, out / "workload.json", out / "heatmaps")),
         ("formation", lambda: stage_formation(video, tracking_json, out / "formation.mp4")),
     ]
+    if on_progress:
+        on_progress(1, len(stages) + 1)  # tracking done
     for number, (name, stage) in enumerate(stages, start=2):
         print(f"{number}/6 {name}...")
         try:
@@ -195,6 +199,8 @@ def run_all(video, out_dir=None, tracks_csv=None, tracking=None,
             results["errors"][name] = f"{type(e).__name__}: {e}"
             print(f"    {name} failed: {e}")
             traceback.print_exc(limit=1)
+        if on_progress:
+            on_progress(number, len(stages) + 1)
 
     (out / "results.json").write_text(json.dumps(results, indent=2, default=str))
     return results

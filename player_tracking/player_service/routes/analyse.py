@@ -1,8 +1,8 @@
 """POST /analyse: every player stage on one video, as a background job.
 
 POST saves the video, starts the job and returns its job_id straight away.
-GET /analyse/{job_id} returns {"status": "processing"} until the job ends,
-then the response described in docs/backend_output.md.
+GET /analyse/{job_id} returns {"status": "processing", "progress": 0-100}
+until the job ends, then the response described in docs/backend_output.md.
 
 The job reuses saved tracks (tracks.py), so tracking never runs twice for
 one video, then runs analysis_pipeline/run_pipeline.py's run_all on them.
@@ -103,11 +103,16 @@ def run_job(job_id: str, video_path: Path) -> None:
     """Track (or reuse tracks), run every stage and save the response."""
     from analysis_pipeline.run_pipeline import run_all
 
+    def on_progress(done, total):
+        # ponytail: counts steps, not time. Tracking is one step of six but takes
+        # about 40% of the time, so the number moves unevenly.
+        jobs[job_id]["progress"] = round(100 * done / total)
+
     start = time.monotonic()
     out = job_dir(job_id)
     try:
         tracking = get_tracks(video_path, config.TRACKS_DIR, run_tracking, key=job_id)
-        results = run_all(video_path, out_dir=out, model=config.MODEL_PATH,
+        results = run_all(video_path, out_dir=out, model=config.MODEL_PATH, on_progress=on_progress,
                           tracks_csv=tracks_csv_path(config.TRACKS_DIR, job_id), tracking=tracking)
         response = build_response(job_id, tracking, results, out, time.monotonic() - start)
         part = out / "response.json.part"
@@ -139,7 +144,7 @@ async def analyse(background_tasks: BackgroundTasks, video: UploadFile = File(..
         video_path.unlink(missing_ok=True)
         return {"job_id": job_id, "status": "processing"}
 
-    jobs[job_id] = {"status": "processing", "video_id": job_id}
+    jobs[job_id] = {"status": "processing", "video_id": job_id, "progress": 0}
     background_tasks.add_task(run_job, job_id, video_path)
     return {"job_id": job_id, "status": "processing"}
 
