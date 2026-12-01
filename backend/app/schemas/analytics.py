@@ -3,6 +3,7 @@ from typing import Any,Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
+from app.schemas.jobs import (CrowdDensityExtremes, CrowdResult)
 
 class ResultEnvelope(BaseModel):
     job_id: UUID
@@ -24,7 +25,7 @@ class AnalysisResponse(ResultEnvelope):
     crowd: dict[str,Any] | None 
     error: str | None 
 
-class TrackingSummary(Basemodel):
+class TrackingSummary(BaseModel):
     frames_with_tracking: int
     unique_player_ids: int
     total_player_detections: int
@@ -61,7 +62,7 @@ class CrowdAnalyticSummary(BaseModel):
     highest_density_zone: str | None 
     highest_risk_zone: str | None 
     peak_crowd_frame: PeakCrowdFrameSummary
-    density_extremes: dict[dict,Any]
+    density_extremes: CrowdDensityExtremes
 
 class AnalyticsResponse(ResultEnvelope):
     player:PlayerAnalyticsSummary | None 

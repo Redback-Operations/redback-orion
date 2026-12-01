@@ -807,7 +807,7 @@ POST /upload
       v
    job_id
       |
-      +------> GET /api/status/{job_id}
+      +------> GET /status/{job_id}
       |
       +------> GET /api/analysis/{job_id}
       |
