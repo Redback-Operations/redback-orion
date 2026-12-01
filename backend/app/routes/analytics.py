@@ -241,6 +241,34 @@ def get_analysis(
         "error": job.error,
     }
 
+# Must be defined before /analytics/{job_id}, otherwise "latest" will interpret as a job_id
+# Endpoint to get the latest completed analysis for the current user
+@router.get("/analytics/latest")
+def get_latest_analytics(
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    job = _latest_job(
+        db,
+        current_user,
+    )
+
+    if not job:
+        raise HTTPException(
+            status_code=404,
+            detail="No completed analysis is available",
+        )
+
+    return {
+        "job_id": str(job.job_id),
+        "status": job.status,
+        "created_at": job.created_at,
+        "updated_at": job.updated_at,
+        "player": _player_summary(job.player_result),
+        "crowd": _crowd_summary(job.crowd_result),
+        "error": job.error,
+    }
+
 
 @router.get("/analytics/{job_id}")
 def get_analytics(
@@ -270,6 +298,34 @@ def get_analytics(
         "error": job.error,
     }
 
+# Must be defined before /crowd/{job_id}, otherwise "latest" will interpret as a job_id
+# Endpoint to get the latest completed crowd analysis for the current user
+@router.get(
+    "/crowd/latest",
+    response_model=CrowdResponse,
+)
+def get_latest_crowd(
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    job = _latest_job(
+        db,
+        current_user,
+    )
+
+    if not job or not job.crowd_result:
+        raise HTTPException(
+            status_code=404,
+            detail="No completed crowd analysis is available",
+        )
+
+    return {
+        "job_id": str(job.job_id),
+        "status": job.status,
+        "created_at": job.created_at,
+        "updated_at": job.updated_at,
+        "crowd": crowd_with_urls(job.crowd_result),
+    }
 
 @router.get(
     "/crowd/{job_id}",
