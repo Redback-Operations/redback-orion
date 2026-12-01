@@ -30,15 +30,18 @@ def fake_run_all(video, out_dir, model, tracks_csv, tracking, on_progress):
     on_progress(3, 6)
     progress_seen.append(analyse_route.jobs[JOB_ID]["progress"])
     out = Path(out_dir)
-    (out / "movement").mkdir(parents=True)
-    (out / "movement" / "trajectory.mp4").write_bytes(b"")
-    (out / "movement" / "player_metrics.csv").write_text("")
+    for name in ("movement/trajectory.mp4", "movement/player_metrics.csv", "tackles.csv",
+                 "teams/x_clustered.mp4", "teams/x_metrics.csv"):
+        (out / name).parent.mkdir(parents=True, exist_ok=True)
+        (out / name).write_bytes(b"")
     return {
         "stages": {
-            "teams": {"players_by_cluster": {"7": "Cluster_1"}, "files": []},
+            "teams": {"players_by_cluster": {"7": "Cluster_1"},
+                      "files": ["x_clustered.json", "x_clustered.mp4", "x_metrics.csv"]},
             "movement": {
                 "metric_mode": "pixel_estimate",
                 "calibration_available": False,
+                "exported_tracks": 1,
                 "players": [{
                     "track_id": "7", "initial_class_name": "PLAYER",
                     "first_time_sec": "1.0", "last_time_sec": "3.0",
@@ -98,26 +101,40 @@ class AnalyseRouteTests(unittest.TestCase):
 
         self.assertEqual(self.tracking_runs, [JOB_ID])  # nothing saved, so tracking ran once
         self.assertEqual(list(self.uploads.iterdir()), [])  # upload deleted after the job
-        self.assertEqual(set(result), {"status", "video_id", "metric_mode", "calibration_available",
-                                       "processing_seconds", "tracking", "players", "events", "files", "errors"})
+        # The keys the backend stores as results.player today, plus workload and players.
+        self.assertEqual(set(result), {"status", "video_id", "processing_seconds", "tracking", "jersey_color",
+                                       "formation", "tackle", "movement", "workload", "players", "errors"})
         self.assertEqual(result["status"], "partial")  # formation failed
         self.assertEqual(result["errors"], {"formation": "RuntimeError: boom"})
+        self.assertIsNone(result["formation"])  # a failed stage is None, like a failed call in the backend
         self.assertEqual(result["video_id"], JOB_ID)
-        self.assertEqual(result["events"], {"tackles": [{"event_id": 1}]})
+        self.assertEqual(result["tracking"]["status"], "success")
+        self.assertEqual(result["tracking"]["video_url"], f"/outputs/tracks/{JOB_ID}.mp4")
+        job = f"/outputs/analyse/{JOB_ID}"
+        self.assertEqual(result["jersey_color"], {
+            "status": "success", "players_by_cluster": {"7": "Cluster_1"},
+            "video_url": f"{job}/teams/x_clustered.mp4", "csv_url": f"{job}/teams/x_metrics.csv"})
+        self.assertEqual(result["tackle"], {
+            "status": "success", "events": [{"event_id": 1}], "csv_url": f"{job}/tackles.csv"})
+        movement = result["movement"]
+        # analytics.py reads these three
+        self.assertEqual(movement["metric_mode"], "pixel_estimate")
+        self.assertFalse(movement["calibration_available"])
+        self.assertEqual(movement["movement_metrics"]["exported_tracks"], 1)
+        # result_formatter.py turns these into full URLs
+        self.assertEqual(movement["video_url"], f"{job}/movement/trajectory.mp4")
+        self.assertEqual(movement["metrics_csv_url"], f"{job}/movement/player_metrics.csv")
+        self.assertEqual(result["workload"], {"status": "success", "heatmaps_url": None})  # fake wrote no heatmaps
         self.assertEqual(result["players"], [{
             "track_id": 7, "role": "PLAYER", "team": "Cluster_1", "player_uid": None, "jumper_number": None,
             "first_seen_s": 1.0, "last_seen_s": 3.0, "distance_m": 12.5, "avg_speed_kmh": 20.0,
             "max_speed_kmh": 25.0, "max_accel_mps2": None, "workload_score": 40.0, "fatigue_risk": "Low",
             "zone": None, "reviewed": False,
         }])
-        files = result["files"]
-        self.assertEqual(files["movement_video"], f"/outputs/analyse/{JOB_ID}/movement/trajectory.mp4")
-        self.assertEqual(files["tracks_csv"], f"/outputs/tracks/{JOB_ID}.csv")
-        self.assertIsNone(files["formation_video"])  # the failed stage wrote nothing
 
-        # The same video again: already done, no new job and no second tracking run.
+        # The same video again: already finished (partial here), no new job and no second tracking run.
         reply, tasks = self.post()
-        self.assertEqual(reply, {"job_id": JOB_ID, "status": "done"})
+        self.assertEqual(reply, {"job_id": JOB_ID, "status": "partial"})
         self.assertEqual(len(tasks.tasks), 0)
         self.assertEqual(self.tracking_runs, [JOB_ID])
 
@@ -128,7 +145,7 @@ class AnalyseRouteTests(unittest.TestCase):
         with patch.object(analyse_route, "run_tracking", broken_tracking):
             _, tasks = self.post()
             asyncio.run(tasks())
-        self.assertEqual(self.get(), {"status": "failed", "video_id": JOB_ID, "detail": "RuntimeError: no frames"})
+        self.assertEqual(self.get(), {"status": "failed", "video_id": JOB_ID, "error": "RuntimeError: no frames"})
 
     def test_unknown_or_malformed_job_id_is_404(self):
         for job_id in ("0" * 64, "..", "abc"):

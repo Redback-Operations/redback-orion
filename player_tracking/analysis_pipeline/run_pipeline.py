@@ -9,7 +9,7 @@ writes everything to outputs/<video name>/:
     players.csv                one row per player per frame, for the T1 analytics
     teams/                     team from jumper colour (identify_players)
     movement/                  speed and distance per player, trajectory video
-    tackles.json               tackle events
+    tackles.json, tackles.csv  tackle events, per-frame tackle table
     workload.json, heatmaps/   distance, high-speed running, heatmaps
     formation.mp4              team shape overlay
     results.json               summary of everything above, plus any stage errors
@@ -86,6 +86,7 @@ def stage_movement(video, tracks_csv, out_dir):
     return {
         "metric_mode": result["movement_metrics"]["metric_mode"],
         "calibration_available": result["movement_metrics"]["calibration_available"],
+        "exported_tracks": result["movement_metrics"]["exported_tracks"],
         "jersey_clustering": result["jersey_clustering"],
         "players": players,
     }
@@ -94,12 +95,14 @@ def stage_movement(video, tracks_csv, out_dir):
 def stage_tackles(players_csv, out_path):
     """Find tackle events with the rule-based detector in tackle_detection.py.
 
-    Writes {"events": [...]} to out_path and returns the same dict.
+    Writes {"events": [...]} to out_path and the per-frame table next to it
+    as a .csv (what /tackle returns as csv_url), and returns the events dict.
     """
     import pandas as pd
     from analysis_pipeline.tackle_detection import detect_tackles
 
-    _, events = detect_tackles(pd.read_csv(players_csv))
+    frames, events = detect_tackles(pd.read_csv(players_csv))
+    frames.to_csv(out_path.with_suffix(".csv"), index=False)
     out_path.write_text(json.dumps({"events": events}, indent=2))
     return {"events": events}
 

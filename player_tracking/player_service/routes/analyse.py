@@ -40,7 +40,13 @@ def number(value):
 
 
 def build_response(job_id: str, tracking: dict, results: dict, out: Path, seconds: float) -> dict:
-    """Turn run_all's results into the /analyse response (docs/backend_output.md)."""
+    """Turn run_all's results into the /analyse response (docs/backend_output.md).
+
+    Uses the same keys the backend stores as results.player today (tracking,
+    jersey_color, formation, tackle, movement), each with the fields its old
+    endpoint returned, so the backend can store it as it is. A stage that
+    failed is None, the same as a failed endpoint call in the backend.
+    """
     stages, errors = results["stages"], results["errors"]
     movement = stages.get("movement", {})
     teams = stages.get("teams", {})
@@ -74,27 +80,43 @@ def build_response(job_id: str, tracking: dict, results: dict, out: Path, second
         """/outputs URL for a file the job wrote, or None if that stage didn't write it."""
         return f"/outputs/analyse/{job_id}/{relative}" if (out / relative).exists() else None
 
-    teams_video = next((n for n in teams.get("files", []) if n.endswith("_clustered.mp4")), None)
+    def teams_file(suffix: str):
+        name = next((n for n in teams.get("files", []) if n.endswith(suffix)), None)
+        return url(f"teams/{name}") if name else None
+
+    def section(stage: str, fields: dict):
+        return None if stage in errors else {"status": "success", **fields}
+
     heatmaps = url("heatmaps")
 
     return {
-        "status": "partial" if errors else "success",
+        "status": "partial" if errors else "done",
         "video_id": job_id,
-        "metric_mode": movement.get("metric_mode"),
-        "calibration_available": bool(movement.get("calibration_available")),
         "processing_seconds": round(seconds, 1),
-        "tracking": tracking,
+        "tracking": {"status": "success", **tracking},
+        "jersey_color": section("teams", {
+            "players_by_cluster": clusters,
+            "video_url": teams_file("_clustered.mp4"),
+            "csv_url": teams_file("_metrics.csv"),
+        }),
+        "formation": section("formation", {"video_url": url("formation.mp4")}),
+        "tackle": section("tackles", {
+            "events": stages.get("tackles", {}).get("events", []),
+            "csv_url": url("tackles.csv"),
+        }),
+        "movement": section("movement", {
+            "metric_mode": movement.get("metric_mode"),
+            "calibration_available": bool(movement.get("calibration_available")),
+            "movement_metrics": {
+                "metric_mode": movement.get("metric_mode"),
+                "calibration_available": bool(movement.get("calibration_available")),
+                "exported_tracks": movement.get("exported_tracks"),
+            },
+            "video_url": url("movement/trajectory.mp4"),
+            "metrics_csv_url": url("movement/player_metrics.csv"),
+        }),
+        "workload": section("workload", {"heatmaps_url": f"{heatmaps}/" if heatmaps else None}),
         "players": players,
-        "events": {"tackles": stages.get("tackles", {}).get("events", [])},
-        "files": {
-            "tracks_video": tracking.get("video_url"),
-            "tracks_csv": f"/outputs/{config.TRACKS_DIR.name}/{job_id}.csv",
-            "teams_video": url(f"teams/{teams_video}") if teams_video else None,
-            "movement_video": url("movement/trajectory.mp4"),
-            "metrics_csv": url("movement/player_metrics.csv"),
-            "formation_video": url("formation.mp4"),
-            "heatmaps": f"{heatmaps}/" if heatmaps else None,
-        },
         "errors": errors,
     }
 
@@ -120,9 +142,9 @@ def run_job(job_id: str, video_path: Path) -> None:
         part.replace(out / "response.json")  # GET never sees a half-written file
         jobs.pop(job_id, None)
     except config.DownloadError as e:
-        jobs[job_id] = {"status": "failed", "video_id": job_id, "detail": f"Tracking model unavailable. {e}"}
+        jobs[job_id] = {"status": "failed", "video_id": job_id, "error": f"Tracking model unavailable. {e}"}
     except Exception as e:  # tracking failed: the whole job fails, like /tracking returning 500
-        jobs[job_id] = {"status": "failed", "video_id": job_id, "detail": f"{type(e).__name__}: {e}"}
+        jobs[job_id] = {"status": "failed", "video_id": job_id, "error": f"{type(e).__name__}: {e}"}
     finally:
         video_path.unlink(missing_ok=True)
 
@@ -137,9 +159,10 @@ async def analyse(background_tasks: BackgroundTasks, video: UploadFile = File(..
         shutil.copyfileobj(video.file, f)
     job_id = file_hash(video_path)
 
-    if (job_dir(job_id) / "response.json").exists():
+    saved = job_dir(job_id) / "response.json"
+    if saved.exists():  # already analysed: return its status (done or partial)
         video_path.unlink(missing_ok=True)
-        return {"job_id": job_id, "status": "done"}
+        return {"job_id": job_id, "status": json.loads(saved.read_text())["status"]}
     if jobs.get(job_id, {}).get("status") == "processing":
         video_path.unlink(missing_ok=True)
         return {"job_id": job_id, "status": "processing"}
