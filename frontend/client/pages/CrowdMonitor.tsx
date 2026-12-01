@@ -468,6 +468,16 @@ export default function CrowdMonitor() {
               Stadium crowd density and safety analytics
             </p>
           </div>
+
+          <div
+            role="note"
+            className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900"
+          >
+            <strong>Demo Mode:</strong> The crowd attendance, density,
+            heatmaps and alerts shown below are simulated data.
+            They do not represent real-time stadium conditions.
+          </div>
+
           {/* Announces only which zones are alerting, not the live percentages,
               so screen readers aren't interrupted on every 3s data refresh. */}
           <div role="status" className="sr-only">
@@ -586,7 +596,7 @@ export default function CrowdMonitor() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="live">Live Data</SelectItem>
+                <SelectItem value="live">Simulated Data</SelectItem>
                 <SelectItem value="1hour">Last Hour</SelectItem>
                 <SelectItem value="4hours">Last 4 Hours</SelectItem>
                 <SelectItem value="today">Today</SelectItem>
@@ -626,7 +636,7 @@ export default function CrowdMonitor() {
                     Stadium Crowd Heat Map
                   </CardTitle>
                   <CardDescription>
-                    Real-time crowd density across all stadium zones
+                    Simulated crowd density across stadium zones
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
