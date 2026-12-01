@@ -23,6 +23,7 @@ from app.services.result_formatter import (
 )
 
 from app.schemas.jobs import CrowdResponse
+from app.schemas.analytics import AnalyticsResponse, AnalysisResponse, PlayerTrackingResponse
 
 router = APIRouter(
     prefix="/api",
@@ -213,7 +214,7 @@ def _crowd_summary(
     }
 
 
-@router.get("/analysis/{job_id}")
+@router.get("/analysis/{job_id}", response_model = AnalysisResponse)
 def get_analysis(
     job_id: str,
     current_user: dict = Depends(get_current_user),
@@ -242,7 +243,7 @@ def get_analysis(
     }
 
 
-@router.get("/analytics/{job_id}")
+@router.get("/analytics/{job_id}", response_model = AnalyticsResponse)
 def get_analytics(
     job_id: str,
     current_user: dict = Depends(get_current_user),
@@ -307,7 +308,7 @@ def get_crowd(
     }
 
 
-@router.get("/player-tracking/{job_id}")
+@router.get("/player-tracking/{job_id}", response_model = PlayerTrackingResponse)
 def get_player_tracking(
     job_id: str,
     current_user: dict = Depends(get_current_user),
