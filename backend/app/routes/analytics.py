@@ -141,7 +141,7 @@ def _player_summary(
         "video": video_info,
         "tracking": {
             "frames_with_tracking": (len(frames)),
-            "unique_player_ids": (len(unique_players)),
+            "unique_track_ids": (len(unique_players)),
             "total_player_detections": (sum(players_per_frame)),
             "average_players_per_frame": (
                 round(

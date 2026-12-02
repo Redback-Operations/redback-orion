@@ -711,25 +711,38 @@ const url = `http://localhost:8000/jobs/${jobId}/heatmap`;
 The result APIs use `job_id` so the frontend can retrieve results for a specific uploaded video.
 
 All endpoints in this section require authentication.
+Every `200` response includes `job_id` (UUID strong), `status`, `created_at`, and `updated_at` (ISO 8601 date-time strings).
+All 4 endpoints return `404` with `{"detail":"Job not found"}` when the job does noit exist or is outside the caller's access.
 
 ---
 
 #### `GET /api/analysis/{job_id}`
 
 Returns the detailed Player Tracking and Crowd Monitoring results for a specific job.
+Returns `200` for `done` and `partial` jobs. The `player`, `crowd`, and `error` keys are always present
+and can be `null`. Player component payloads and the detailed crowd objects are service-defined.
 
-The job must have a status of `done` or `partial`.
+Jobs outside `done` or `partial` will return `409` with `{"detail":"Analysis is not complete"}`
 
 **Response `200`:**
 ```json
 {
   "job_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-  "status": "done",
+  "status": "partial",
   "created_at": "2026-09-20T10:00:00Z",
   "updated_at": "2026-09-20T10:05:00Z",
-  "player": {},
-  "crowd": {},
-  "error": null
+  "player": {
+    "tracking": {
+      "status": "success",
+      "video_info": {"fps": 24, "total_frames": 168},
+      "video_url": "http://localhost:8080/outputs/example/tracking.mp4"
+    },
+    "movement": null,
+    "jersey_color": null,
+    "formation": null
+  },
+  "crowd": null,
+  "error": "Crowd processing failed"
 }
 ```
 **Error responses:**
@@ -748,40 +761,79 @@ The job must have a status of `done` or `partial`.
 
 #### `GET /api/analytics/{job_id}`
 
-Returns summarised analytics for a specific processing job.
+Returns `200` for any accessible job, including one that is still processing. The `player`, `crowd`, and `error` keys are always present and can 
+be `null`. Use the job's `status` to tell whether processing is finished.
 
-The response contains summary information generated from the stored Player Tracking and Crowd Monitoring results.
+`unique_track_ids` counts distinct tracking IDs accross the returned frames. `total_player_detections` count all detections so the same track can
+count once per frame. `average_detection_confidence` is `null` so no numeric confidence values are available. Video metadata, formation, and tackle event records and `movement.exported_tracks` are service defined.
 
-Player Tracking analytics can include information such as:
-
-- Video information
-- Frames with tracking
-- Unique player IDs
-- Total player detections
-- Average players per frame
-- Peak players in a frame
-- Average confidence
-- Team detection counts
-- Formation information
-- Tackle information
-
-Crowd analytics can include crowd summary information, peak person count, crowd state, density information and risk information when available.
-
+**Response `200`**
+``` json
+{
+  "job_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "status": "done",
+  "created_at": "2026-09-20T10:00:00Z",
+  "updated_at": "2026-09-20T10:05:00Z",
+  "player": {
+    "video": {"fps": 24, "total_frames": 168},
+    "tracking": {
+      "frames_with_tracking": 2,
+      "unique_track_ids": 3,
+      "total_player_detections": 5,
+      "average_players_per_frame": 2.5,
+      "peak_players_in_frame": 3,
+      "average_detection_confidence": 0.85,
+      "team_detection_counts": {"CAR": 5}
+    },
+    "formation": {"count": 0, "data": []},
+    "tackles": {"count":0, "data": []},
+    "movement": {
+      "metric_mode": null,
+      "calibration_available": null,
+      "exported_tracks": null
+      }
+  },
+  "crowd": {
+    "total_frames_processed": 65,
+    "peak_person_count": 11,
+    "crowd_state": "increasing_density",
+    "highest_density_zone": "B2",
+    "highest_risk_zone": "B2",
+    "peak_crowd_frame": {"frame_id": 49, "timestamp": 8.0, "person_count": 11},
+    "density_extremes": {
+        "highest_density_zone": {
+        "zone_id": "B2",
+        "person_count": 227,
+        "density": 1.0,
+        "risk_level": "critical",
+        "flagged": true
+      },
+      "lowest_density_zone": null
+    }
+  },
+  "error": "Crowd processing failed"
+}
+```
 ---
 
 #### `GET /api/player-tracking/{job_id}`
 
-Returns the formatted Player Tracking result associated with a specific processing job.
+Returns the stored tracking object under `player` alongside the shared job fields. See `results.player.tracking` in the `GET /jobs/{job_id}` example for
+sample video metadata and frame detection. The tracking object is service defined.
 
-The `job_id` ensures that the Player Tracking result belongs to the selected uploaded video.
+Route returns `200` when tracking is present, regardless of job status.
 
+If tracking is absent or empty, it returns `404` with `{"detail":"Player tracking result is not available for this job"}`
 ---
 
 #### `GET /api/crowd/{job_id}`
 
-Returns the Crowd Monitoring result associated with a specific processing job.
+Returns `200` for a `done` or `partial` job with crowd result. The response includes the shared job fields and a `crowd` object with nullable 
+`video_id`, `summary`, `peak_crowd_frame`, `anomaly_visual`, `heatmap`, `time_series_chart`, and `density_extremes` fields.
+See `results.crowd` in the `GET /jobs/{job_id}` example for the object structure and sample artifact URLs.
 
-The response contains the Crowd Monitoring information stored for the requested job.
+Other job statuses return `409` with `{"detail":"Analysis is not complete"}`.
+A `done` or `partial` job with no crowd result returns `404` with `{"detail":"Crowd analysis is not available for this job"}`
 
 ---
 
@@ -873,13 +925,13 @@ Error Handling
 
 ## Notes
 
-- Both `results.player` and `results.crowd` schemas are **confirmed** and fully integrated — see `GET /jobs/{job_id}` above for the complete structure.
-- All image and video paths in results are **full URLs** — use them directly in `<img src="...">` or `<video src="...">`. No additional transformation needed.
 - `GET /jobs/{job_id}/heatmap` still exists as a gateway proxy for the heatmap image, but using `results.crowd.heatmap.image_path` directly is equally valid.
 - Swagger UI at `http://localhost:8000/docs` is live and can be used to test all endpoints directly.
 - All `job_id` and `user_id` values are **UUIDs** (string format: `"3fa85f64-5717-4562-b3fc-2c963f66afa6"`).
 - Refresh tokens are **single use** — each call to `/auth/refresh` revokes the old token and issues a new pair.
 - Start all services with `start_all.ps1` from the project root.
+- See `GET /jobs/{job_id}` for sample job results and Section 6 for the typed analysis response envelopes. RAW ML payloads can include service-defined fields.
+- Artifact URL formatting depends on the endpoint. `/api/player-tracking/{job_id}` returns stored tracking values as-is, so an artifact parth there may be relative.
 
 ---
 
@@ -887,6 +939,7 @@ Error Handling
 
 | Version | Date | Changes |
 |---------|------|---------|
+| UNRELEASED| - | Added response models for the analysis, analytics, and player-tracking endpoints. Documented nullable results and endpoint specific errors |
 | 1.3.1 | 2026-11-27 | Append /api/ prefix to relevant HTTP paths GET (/analysis/{job_id}, /analytics/{job_id}, /player-tracking/{job_id}, /crowd/{job_id}) POST (/players, /crowd) |
 | 1.3.0 | 2026-05-13 | Player service fully integrated. All result paths now returned as full URLs (no client-side transformation needed). Added `jersey_color`, `formation`, `tackle` to player results. Fixed retry response to return `processing`. Added 409 error to retry. Updated CORS table (all 3 services). Removed stale "do not use paths directly" note. |
 | 1.2.0 | 2026-04-27 | Added confirmed crowd response schema. Added `GET /jobs/{job_id}/heatmap` proxy endpoint. Added split mock flags (`USE_MOCK_PLAYER` / `USE_MOCK_CROWD`). Crowd service integrated and tested end-to-end. |
