@@ -49,7 +49,9 @@ class RunAllTests(unittest.TestCase):
             for p in patches:
                 p.start()
             try:
-                results = rp.run_all("clip.mp4", out, tracks_csv=csv_path, tracking=tracking)
+                self.progress = []
+                results = rp.run_all("clip.mp4", out, tracks_csv=csv_path, tracking=tracking,
+                                     on_progress=lambda done, total: self.progress.append((done, total)))
             finally:
                 for p in patches:
                     p.stop()
@@ -72,6 +74,8 @@ class RunAllTests(unittest.TestCase):
 
         self.assertEqual(results["errors"], {"tackles": "ValueError: boom"})
         self.assertEqual(list(results["stages"]), [s for s in STAGES if s != "tackles"])
+        # Progress still counts the failed stage, so it ends at 6 of 6.
+        self.assertEqual(self.progress, [(n, 6) for n in range(1, 7)])
 
 
 if __name__ == "__main__":
