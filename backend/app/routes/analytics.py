@@ -255,7 +255,15 @@ def _crowd_summary(
     }
 
 
-@router.get("/analysis/{job_id}", response_model = AnalysisResponse)
+@router.get("/analysis/{job_id}", response_model = AnalysisResponse,
+            summary = "Get analysis results",
+            description = (
+                "Requires a job with status done or partial and at least 1 " \
+                "non empty player or crowd result. Either component may be null." \
+                "If both results are missing or empty, returns 404 with " \
+                "detail 'Analysis is not available for this job'."
+            ),
+            response_description = "Available analysis results for a done or partial job.")
 def get_analysis(
     job_id: str,
     current_user: dict = Depends(get_current_user),
@@ -280,7 +288,15 @@ def get_analysis(
     }
 
 
-@router.get("/analytics/{job_id}", response_model = AnalyticsResponse)
+@router.get("/analytics/{job_id}", response_model = AnalyticsResponse,
+            summary="Get analytics summaries",
+            description = (
+                "Requires a job with status done or partial and at least 1 non empty player or " \
+                "crowd results. Unavailable component summaries are null. If both results are " \
+                "missing or empty, returns 404 with detail 'Analysis is not available for this job.'" 
+            ),
+            response_description = "Available analytic summaries for a done or partial job."
+            )
 def get_analytics(
     job_id: str,
     current_user: dict = Depends(get_current_user),
@@ -308,6 +324,13 @@ def get_analytics(
 @router.get(
     "/crowd/{job_id}",
     response_model=CrowdResponse,
+    summary="Get crowd analysis",
+    description = (
+        "Requires a job with status done or partial and a non-empty crowd result." \
+        "If the crowd result is missing or empty, returns" \
+        "404 with detail 'Crowd analysis is not available for this job.'"
+    ),
+    response_description = "Crowd analysis for a done or partial job."
 )
 def get_crowd(
     job_id: str,
@@ -335,7 +358,15 @@ def get_crowd(
     }
 
 
-@router.get("/player-tracking/{job_id}", response_model = PlayerTrackingResponse)
+@router.get("/player-tracking/{job_id}", response_model = PlayerTrackingResponse,
+            summary="Get player tracking results",
+            description = (
+                "Requires a job with status done or partial and a non-empty tracking object." \
+                "Other player results alone are not sufficient. Missing or empty tracking returns" \
+                "404 with detail 'Player tracking result is not available for this job.'" \
+                "A tracking object containin an empty tracking_results list is valid."
+            ),
+            response_description = "Player tracking results for a done or partial job.")
 def get_player_tracking(
     job_id: str,
     current_user: dict = Depends(get_current_user),
