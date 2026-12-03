@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import analysis_pipeline.run_pipeline as rp
 from analysis_pipeline.tracking_json import to_legacy_json
 
-STAGES = ["teams", "movement", "tackles", "workload", "formation"]
+STAGES = ["teams", "jumpers", "movement", "tackles", "workload", "formation"]
 
 
 def saved_tracks(tmp):
@@ -42,7 +42,14 @@ class RunAllTests(unittest.TestCase):
             return stage
 
         patches = [mock.patch.object(rp, "detect_and_track", no_detection)]
-        patches += [mock.patch.object(rp, f"stage_{name}", fake(name)) for name in STAGES]
+        patches += [
+            mock.patch.object(
+                rp,
+                "read_jumper_numbers" if name == "jumpers" else f"stage_{name}",
+                fake(name),
+            )
+            for name in STAGES
+        ]
         with tempfile.TemporaryDirectory() as tmp:
             csv_path, tracking = saved_tracks(tmp)
             out = Path(tmp) / "out"
@@ -74,8 +81,18 @@ class RunAllTests(unittest.TestCase):
 
         self.assertEqual(results["errors"], {"tackles": "ValueError: boom"})
         self.assertEqual(list(results["stages"]), [s for s in STAGES if s != "tackles"])
-        # Progress still counts the failed stage, so it ends at 6 of 6.
-        self.assertEqual(self.progress, [(n, 6) for n in range(1, 7)])
+        # Progress still counts the failed stage, including jumper OCR.
+        self.assertEqual(self.progress, [(n, len(STAGES) + 1) for n in range(1, len(STAGES) + 2)])
+
+
+    def test_failed_jumper_stage(self):
+        results, _ = self.run_with_fake_stages(failing="jumpers")
+
+        self.assertEqual(results["errors"], {"jumpers": "ValueError: boom"})
+        self.assertEqual(
+            list(results["stages"]),
+            [s for s in STAGES if s != "jumpers"],
+        )
 
 
 if __name__ == "__main__":
