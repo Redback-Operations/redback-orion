@@ -5,6 +5,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from app.schemas.jobs import (CrowdDensityExtremes, CrowdResult)
 
+class AnalysisErrorResponse(BaseModel):
+    detail: str
+
 class ResultEnvelope(BaseModel):
     job_id: UUID
     status: str
