@@ -19,7 +19,7 @@ match video
    │                     → annotated video + tracks CSV (one row per player per frame)
    ▼
 2. Analytics             Every stage reads those tracks; none runs the model again.
-   identify_players        team from jumper colour
+   identify_players        team from jumper colour and jumper-number OCR
    movement_metrics        speed and distance per player
    tackle_detection        tackle events
    workload_heatmaps       high-speed running, sprints, heatmaps
@@ -50,7 +50,7 @@ The tracks CSV has one row per detection:
 | `orion_player_tracking_studio/` | Desktop app for reviewing and correcting tracking results |
 | `training/` | Datasets, labelling, model training, and the model and data download scripts |
 | `evaluation/` | Tracking quality checks |
-| `experiments/` | Ball tracking, Forward-50, jumper numbers: not in the pipeline yet |
+| `experiments/` | Ball tracking, Forward-50 and earlier jumper-number experiments |
 | `docs/` | Setup details, code inventory and pipeline design |
 
 Your local copies of `models/`, `data/`, `datasets/` and `outputs/` also live in this folder. Git ignores them.
@@ -110,13 +110,36 @@ This tracks the players once, then runs every analytics stage on those tracks. E
 |---|---|
 | `tracks.csv`, `tracks.mp4` | Every player in every frame, and the annotated video |
 | `teams/` | Team cluster for each player, from jumper colour |
+| `jumpers/jumpers.csv` | Predicted jumper number and OCR votes per player track |
+| `jumpers/jumper_crops/` | Sampled player images used for OCR review |
 | `movement/` | Distance and average and top speed per player, plus a trajectory video |
 | `tackles.json` | Tackle events with start and end times |
 | `workload.json`, `heatmaps/` | Distance, high-speed running, sprints and a workload score per player; position heatmaps |
 | `formation.mp4` | Team shape overlay |
 | `results.json` | A summary of all of the above, and any stage that failed |
 
-Add `--max-frames 300` for a quick test. A 20-second clip takes about 40 seconds on a laptop. Speeds are estimates from pixel distances, because broadcast camera movement changes the scale.
+Add `--max-frames 300` for a quick test. Processing time depends on hardware, video resolution and OCR workload. Speeds are estimates from pixel distances, because broadcast camera movement changes the scale.
+
+### Jumper-number recognition
+
+The pipeline samples up to five player crops per track and uses
+EasyOCR to read possible jumper numbers. Referee tracks are excluded.
+The Studio and pipeline share the crop extraction and OCR logic.
+
+`jumpers/jumpers.csv` contains:
+
+- `track_id`: the original tracking ID.
+- `jumper`: the most frequently accepted jumper number.
+- `votes`: the number of accepted OCR readings supporting that number.
+
+Tracks without an accepted reading have an empty jumper value and zero
+votes. Predictions are suggestions, not confirmed player identities.
+Distant players, motion blur and obscured numbers can reduce coverage.
+
+EasyOCR downloads its models on the first run. OCR currently uses the
+CPU and adds processing time. If installing EasyOCR causes OpenCV GUI
+errors, check for conflicting opencv-python and opencv-python-headless
+installations. Both packages provide the cv2 namespace.
 
 ### Track a video from the command line
 
