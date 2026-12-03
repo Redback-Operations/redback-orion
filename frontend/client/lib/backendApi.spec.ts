@@ -56,7 +56,7 @@ const call = (fetchMock: ReturnType<typeof fakeFetch>, index = 0) => {
 };
 
 beforeEach(() => {
-  localStorage.clear();
+  globalThis.localStorage.clear();
 });
 
 describe("requests", () => {
@@ -70,7 +70,7 @@ describe("requests", () => {
   });
 
   it("adds the stored access token to protected requests", async () => {
-    localStorage.setItem("accessToken", "abc");
+    globalThis.localStorage.setItem("accessToken", "abc");
     const fetchMock = fakeFetch(json(user));
     const api = createBackendClient({ baseUrl: BASE, fetch: fetchMock });
 
@@ -80,7 +80,7 @@ describe("requests", () => {
   });
 
   it("doesn't send the token to public endpoints", async () => {
-    localStorage.setItem("accessToken", "abc");
+    globalThis.localStorage.setItem("accessToken", "abc");
     const fetchMock = fakeFetch(json({ gateway: "ok" }));
     const api = createBackendClient({ baseUrl: BASE, fetch: fetchMock });
 
@@ -175,7 +175,9 @@ describe("requests", () => {
 
     expect(call(fetchMock).url).toBe(`${BASE}/jobs/job-1/heatmap`);
     expect(blob.type).toBe("image/png");
-    expect(await blob.text()).toBe("png");
+    // Checked by size, not contents: on Node 25+ jsdom's Blob has no .text(),
+    // and new Response(blob) reads it as the string "[object Blob]".
+    expect(blob.size).toBe(3);
   });
 });
 
@@ -239,13 +241,13 @@ describe("session", () => {
 
     await api.login({ email: "sam@example.com", password: "pw" });
 
-    expect(localStorage.getItem("accessToken")).toBe("access-1");
-    expect(localStorage.getItem("refreshToken")).toBe("refresh-1");
-    expect(JSON.parse(localStorage.getItem("user")!)).toEqual(user);
+    expect(globalThis.localStorage.getItem("accessToken")).toBe("access-1");
+    expect(globalThis.localStorage.getItem("refreshToken")).toBe("refresh-1");
+    expect(JSON.parse(globalThis.localStorage.getItem("user")!)).toEqual(user);
   });
 
   it("doesn't clear the session when login itself returns 401", async () => {
-    localStorage.setItem("accessToken", "keep");
+    globalThis.localStorage.setItem("accessToken", "keep");
     const onSessionExpired = vi.fn();
     const fetchMock = fakeFetch(
       json({ detail: "Invalid email or password" }, 401),
@@ -260,13 +262,13 @@ describe("session", () => {
       api.login({ email: "sam@example.com", password: "wrong" }),
     ).rejects.toThrow("Invalid email or password");
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(localStorage.getItem("accessToken")).toBe("keep");
+    expect(globalThis.localStorage.getItem("accessToken")).toBe("keep");
     expect(onSessionExpired).not.toHaveBeenCalled();
   });
 
   it("refreshes on 401 and retries the request with the new token", async () => {
-    localStorage.setItem("accessToken", "old-access");
-    localStorage.setItem("refreshToken", "old-refresh");
+    globalThis.localStorage.setItem("accessToken", "old-access");
+    globalThis.localStorage.setItem("refreshToken", "old-refresh");
     const fetchMock = fakeFetch(
       json({ detail: "Token expired" }, 401),
       json(authResponse("new-access", "new-refresh")),
@@ -285,12 +287,12 @@ describe("session", () => {
     expect(call(fetchMock, 2).headers.get("Authorization")).toBe(
       "Bearer new-access",
     );
-    expect(localStorage.getItem("refreshToken")).toBe("new-refresh");
+    expect(globalThis.localStorage.getItem("refreshToken")).toBe("new-refresh");
   });
 
   it("shares one refresh between requests that fail at the same time", async () => {
-    localStorage.setItem("accessToken", "old-access");
-    localStorage.setItem("refreshToken", "old-refresh");
+    globalThis.localStorage.setItem("accessToken", "old-access");
+    globalThis.localStorage.setItem("refreshToken", "old-refresh");
     const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       const path = String(url).replace(BASE, "");
       if (path === "/auth/refresh") {
@@ -312,9 +314,9 @@ describe("session", () => {
   });
 
   it("clears the session and reports it when refresh fails", async () => {
-    localStorage.setItem("accessToken", "old-access");
-    localStorage.setItem("refreshToken", "old-refresh");
-    localStorage.setItem("user", JSON.stringify(user));
+    globalThis.localStorage.setItem("accessToken", "old-access");
+    globalThis.localStorage.setItem("refreshToken", "old-refresh");
+    globalThis.localStorage.setItem("user", JSON.stringify(user));
     const onSessionExpired = vi.fn();
     const fetchMock = fakeFetch(
       json({ detail: "Not authenticated" }, 401),
@@ -330,13 +332,13 @@ describe("session", () => {
 
     expect(error.status).toBe(401);
     expect(onSessionExpired).toHaveBeenCalledTimes(1);
-    expect(localStorage.getItem("accessToken")).toBeNull();
-    expect(localStorage.getItem("refreshToken")).toBeNull();
-    expect(localStorage.getItem("user")).toBeNull();
+    expect(globalThis.localStorage.getItem("accessToken")).toBeNull();
+    expect(globalThis.localStorage.getItem("refreshToken")).toBeNull();
+    expect(globalThis.localStorage.getItem("user")).toBeNull();
   });
 
   it("clears the session without calling refresh when there's no refresh token", async () => {
-    localStorage.setItem("accessToken", "old-access");
+    globalThis.localStorage.setItem("accessToken", "old-access");
     const onSessionExpired = vi.fn();
     const fetchMock = fakeFetch(json({ detail: "Not authenticated" }, 401));
     const api = createBackendClient({
@@ -348,12 +350,12 @@ describe("session", () => {
     await expect(api.getMe()).rejects.toBeInstanceOf(ApiError);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(onSessionExpired).toHaveBeenCalledTimes(1);
-    expect(localStorage.getItem("accessToken")).toBeNull();
+    expect(globalThis.localStorage.getItem("accessToken")).toBeNull();
   });
 
   it("logout revokes the refresh token and clears storage", async () => {
-    localStorage.setItem("accessToken", "a");
-    localStorage.setItem("refreshToken", "r");
+    globalThis.localStorage.setItem("accessToken", "a");
+    globalThis.localStorage.setItem("refreshToken", "r");
     const fetchMock = fakeFetch(json({ message: "Logged out successfully" }));
     const api = createBackendClient({ baseUrl: BASE, fetch: fetchMock });
 
@@ -363,18 +365,18 @@ describe("session", () => {
     expect(JSON.parse(call(fetchMock).init?.body as string)).toEqual({
       refresh_token: "r",
     });
-    expect(localStorage.getItem("accessToken")).toBeNull();
-    expect(localStorage.getItem("refreshToken")).toBeNull();
+    expect(globalThis.localStorage.getItem("accessToken")).toBeNull();
+    expect(globalThis.localStorage.getItem("refreshToken")).toBeNull();
   });
 
   it("logout still clears storage when the request fails", async () => {
-    localStorage.setItem("accessToken", "a");
-    localStorage.setItem("refreshToken", "r");
+    globalThis.localStorage.setItem("accessToken", "a");
+    globalThis.localStorage.setItem("refreshToken", "r");
     const fetchMock = fakeFetch(new TypeError("Failed to fetch"));
     const api = createBackendClient({ baseUrl: BASE, fetch: fetchMock });
 
     await expect(api.logout()).rejects.toBeInstanceOf(ApiError);
-    expect(localStorage.getItem("accessToken")).toBeNull();
+    expect(globalThis.localStorage.getItem("accessToken")).toBeNull();
   });
 });
 

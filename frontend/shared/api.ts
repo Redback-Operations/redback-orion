@@ -490,7 +490,12 @@ export interface PlayerAnalyticsSummary {
   video: Partial<VideoInfo>;
   tracking: {
     frames_with_tracking: number;
-    unique_player_ids: number;
+    /**
+     * Distinct tracker IDs, not distinct people: a player gets a new ID each
+     * time the tracker loses them (camera cuts, leaving the frame, overlaps),
+     * so this is usually far higher than the number of players.
+     */
+    unique_track_ids: number;
     total_player_detections: number;
     average_players_per_frame: number;
     peak_players_in_frame: number;

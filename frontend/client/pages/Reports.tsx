@@ -164,7 +164,7 @@ const buildLiveReportText = (data: any) => {
     ? `PLAYER TRACKING
 ================
 Frames with tracking: ${player.tracking.frames_with_tracking}
-Unique players detected: ${player.tracking.unique_player_ids}
+Unique track IDs: ${player.tracking.unique_track_ids}
 Total player detections: ${player.tracking.total_player_detections}
 Formations detected: ${player.formation.count}
 Tackles detected: ${player.tackles.count}`
