@@ -28,6 +28,14 @@ from app.schemas.analytics import AnalyticsResponse, AnalysisResponse, PlayerTra
 router = APIRouter(
     prefix="/api",
     tags=["Analytics"],
+    responses = {
+        404: {
+            "description": "Job not found or requested results are unavailable",
+        },
+        409: {
+            "description": "Job status is netiher done nor partial",
+        }
+    }
 )
 
 
@@ -76,7 +84,20 @@ def _get_job(
             detail="Job not found",
         )
 
+    if job.status not in ("done", "partial"):
+        raise HTTPException(
+            status_code = 409,
+            detail = "Analysis is not complete"
+        )
+
     return job
+
+def _require_analysis_results(job: Job) -> None:
+    if not job.player_result and not job.crowd_result:
+        raise HTTPException(
+            status_code = 404,
+            detail = "Analysis is not available for this job"
+        )
 
 
 def _player_summary(
@@ -226,11 +247,7 @@ def get_analysis(
         current_user,
     )
 
-    if job.status not in ["done", "partial"]:
-        raise HTTPException(
-            status_code=409,
-            detail="Analysis is not complete",
-        )
+    _require_analysis_results(job)
 
     return {
         "job_id": str(job.job_id),
@@ -255,11 +272,7 @@ def get_analytics(
         current_user,
     )
     
-    if not job:
-        raise HTTPException(
-            status_code=404,
-            detail=("No completed analysis " "is available"),
-        )
+    _require_analysis_results(job)
 
     return {
         "job_id": str(job.job_id),
@@ -286,12 +299,6 @@ def get_crowd(
         db,
         current_user,
     )
-
-    if job.status not in ["done", "partial"]:
-        raise HTTPException(
-            status_code=409,
-            detail="Analysis is not complete",
-        )
 
     if not job.crowd_result:
         raise HTTPException(

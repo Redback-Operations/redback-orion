@@ -27,7 +27,7 @@ class AnalysisResponse(ResultEnvelope):
 
 class TrackingSummary(BaseModel):
     frames_with_tracking: int
-    unique_player_ids: int
+    unique_track_ids: int
     total_player_detections: int
     average_players_per_frame: float
     peak_players_in_frame: int
