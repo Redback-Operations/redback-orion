@@ -847,7 +847,7 @@ Route returns `200` for an accessible `done` or `partial` job with a non empty `
 not sufficient.
 
 Uses the shared job access and status checks described above. Jobs whose status is neither `done` nor `partial` return `409` with
-`{"Detail": "Analysis is not complete"}` before tracking availability is checked.
+`{"detail": "Analysis is not complete"}` before tracking availability is checked.
 If the player result or its tracking object is absent or empty, it returns `404` with 
 `{"detail":"Player tracking result is not available for this job"}`
 
