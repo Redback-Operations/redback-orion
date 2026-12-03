@@ -23,17 +23,37 @@ from app.services.result_formatter import (
 )
 
 from app.schemas.jobs import CrowdResponse
-from app.schemas.analytics import AnalyticsResponse, AnalysisResponse, PlayerTrackingResponse
+from app.schemas.analytics import AnalyticsResponse, AnalysisResponse, PlayerTrackingResponse, AnalysisErrorResponse
 
 router = APIRouter(
     prefix="/api",
     tags=["Analytics"],
     responses = {
         404: {
-            "description": "Job not found or requested results are unavailable",
+            "model": AnalysisErrorResponse,
+            "description": ("Job does not exist, is not accessible to the current user, "
+                            "or the requested job results are unavailable. Please see the "
+                            "operation description for result availability rules."
+            ),
+            "content": {
+                "application/json" : {
+                    "example": {"detail": "Job not found"}
+                }
+            }
         },
         409: {
-            "description": "Job status is netiher done nor partial",
+            "model" : AnalysisErrorResponse,
+            "description": ("Job status is netiher done nor partial."
+                            "Checked after job access, before result availability, even "
+                            "when intermediate results exist."
+                            "Includes failed jobs. Use /status/{job_id} to distinguish "
+                            "processing from failure. 409 response does not imply retrying."
+            ),
+            "content": {
+                "application/json" : {
+                    "example": {"detail": "Analysis is not complete"}
+                }
+            }
         }
     }
 )
