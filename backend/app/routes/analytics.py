@@ -23,10 +23,39 @@ from app.services.result_formatter import (
 )
 
 from app.schemas.jobs import CrowdResponse
+from app.schemas.analytics import AnalyticsResponse, AnalysisResponse, PlayerTrackingResponse, AnalysisErrorResponse
 
 router = APIRouter(
     prefix="/api",
     tags=["Analytics"],
+    responses = {
+        404: {
+            "model": AnalysisErrorResponse,
+            "description": ("Job does not exist, is not accessible to the current user, "
+                            "or the requested job results are unavailable. Please see the "
+                            "operation description for result availability rules."
+            ),
+            "content": {
+                "application/json" : {
+                    "example": {"detail": "Job not found"}
+                }
+            }
+        },
+        409: {
+            "model" : AnalysisErrorResponse,
+            "description": ("Job status is neither done nor partial. "
+                            "Checked after job access, before result availability, even "
+                            "when intermediate results exist. "
+                            "Includes failed jobs. Use /status/{job_id} to distinguish "
+                            "processing from failure. 409 response does not imply retrying."
+            ),
+            "content": {
+                "application/json" : {
+                    "example": {"detail": "Analysis is not complete"}
+                }
+            }
+        }
+    }
 )
 
 
@@ -75,7 +104,20 @@ def _get_job(
             detail="Job not found",
         )
 
+    if job.status not in ("done", "partial"):
+        raise HTTPException(
+            status_code = 409,
+            detail = "Analysis is not complete"
+        )
+
     return job
+
+def _require_analysis_results(job: Job) -> None:
+    if not job.player_result and not job.crowd_result:
+        raise HTTPException(
+            status_code = 404,
+            detail = "Analysis is not available for this job"
+        )
 
 
 def _player_summary(
@@ -140,7 +182,7 @@ def _player_summary(
         "video": video_info,
         "tracking": {
             "frames_with_tracking": (len(frames)),
-            "unique_player_ids": (len(unique_players)),
+            "unique_track_ids": (len(unique_players)),
             "total_player_detections": (sum(players_per_frame)),
             "average_players_per_frame": (
                 round(
@@ -213,7 +255,15 @@ def _crowd_summary(
     }
 
 
-@router.get("/analysis/{job_id}")
+@router.get("/analysis/{job_id}", response_model = AnalysisResponse,
+            summary = "Get analysis results",
+            description = (
+                "Requires a job with status done or partial and at least 1 " \
+                "non empty player or crowd result. Either component may be null. " \
+                "If both results are missing or empty, returns 404 with " \
+                "detail 'Analysis is not available for this job'."
+            ),
+            response_description = "Available analysis results for a done or partial job.")
 def get_analysis(
     job_id: str,
     current_user: dict = Depends(get_current_user),
@@ -225,11 +275,7 @@ def get_analysis(
         current_user,
     )
 
-    if job.status not in ["done", "partial"]:
-        raise HTTPException(
-            status_code=409,
-            detail="Analysis is not complete",
-        )
+    _require_analysis_results(job)
 
     return {
         "job_id": str(job.job_id),
@@ -242,7 +288,15 @@ def get_analysis(
     }
 
 
-@router.get("/analytics/{job_id}")
+@router.get("/analytics/{job_id}", response_model = AnalyticsResponse,
+            summary="Get analytics summaries",
+            description = (
+                "Requires a job with status done or partial and at least 1 non empty player or " \
+                "crowd results. Unavailable component summaries are null. If both results are " \
+                "missing or empty, returns 404 with detail 'Analysis is not available for this job'." 
+            ),
+            response_description = "Available analytic summaries for a done or partial job."
+            )
 def get_analytics(
     job_id: str,
     current_user: dict = Depends(get_current_user),
@@ -254,11 +308,7 @@ def get_analytics(
         current_user,
     )
     
-    if not job:
-        raise HTTPException(
-            status_code=404,
-            detail=("No completed analysis " "is available"),
-        )
+    _require_analysis_results(job)
 
     return {
         "job_id": str(job.job_id),
@@ -274,6 +324,13 @@ def get_analytics(
 @router.get(
     "/crowd/{job_id}",
     response_model=CrowdResponse,
+    summary="Get crowd analysis",
+    description = (
+        "Requires a job with status done or partial and a non-empty crowd result. " \
+        "If the crowd result is missing or empty, returns " \
+        "404 with detail 'Crowd analysis is not available for this job'."
+    ),
+    response_description = "Crowd analysis for a done or partial job."
 )
 def get_crowd(
     job_id: str,
@@ -285,12 +342,6 @@ def get_crowd(
         db,
         current_user,
     )
-
-    if job.status not in ["done", "partial"]:
-        raise HTTPException(
-            status_code=409,
-            detail="Analysis is not complete",
-        )
 
     if not job.crowd_result:
         raise HTTPException(
@@ -307,7 +358,15 @@ def get_crowd(
     }
 
 
-@router.get("/player-tracking/{job_id}")
+@router.get("/player-tracking/{job_id}", response_model = PlayerTrackingResponse,
+            summary="Get player tracking results",
+            description = (
+                "Requires a job with status done or partial and a non-empty tracking object. " \
+                "Other player results alone are not sufficient. Missing or empty tracking returns " \
+                "404 with detail 'Player tracking result is not available for this job'. " \
+                "A tracking object containing an empty tracking_results list is valid."
+            ),
+            response_description = "Player tracking results for a done or partial job.")
 def get_player_tracking(
     job_id: str,
     current_user: dict = Depends(get_current_user),
