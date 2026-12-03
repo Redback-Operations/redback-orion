@@ -957,7 +957,7 @@ Error Handling
 
 ## Notes
 
-- `GET /jobs/{job_id}/heatmap` still exists as a gateway proxy for the heatmap image, but using `results.crowd.heatmap.image_path` directly is equally valid.
+- `GET /jobs/{job_id}/heatmap` still exists as a gateway proxy for the heatmap image.
 - Swagger UI at `http://localhost:8000/docs` is live and can be used to test all endpoints directly.
 - All `job_id` and `user_id` values are **UUIDs** (string format: `"3fa85f64-5717-4562-b3fc-2c963f66afa6"`).
 - Refresh tokens are **single use** — each call to `/auth/refresh` revokes the old token and issues a new pair.
