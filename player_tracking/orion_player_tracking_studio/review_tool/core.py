@@ -320,29 +320,3 @@ def find_review_events(rows: list[TrackRow], fps: float) -> list[ReviewEvent]:
 
     events.sort(key=lambda event: (event.frame, event.kind))
     return events
-
-
-def run_ocr(
-    image_paths: dict[str, list[Path]],
-    progress: Callable[[str], None] | None = None,
-) -> dict[str, str]:
-    try:
-        import easyocr
-    except ImportError as exc:
-        raise RuntimeError("EasyOCR is not installed. Jumper numbers can still be entered manually.") from exc
-
-    reader = easyocr.Reader(["en"], gpu=False)
-    answers: dict[str, str] = {}
-    for track_id, paths in image_paths.items():
-        votes: Counter[str] = Counter()
-        for path in paths:
-            if progress:
-                progress(f"Reading jumper numbers for track {track_id}")
-            results = reader.readtext(str(path), allowlist="0123456789", detail=1)
-            for _, text, confidence in results:
-                cleaned = "".join(char for char in text if char.isdigit())
-                if cleaned and len(cleaned) <= 2 and confidence >= 0.25:
-                    votes[cleaned] += 1
-        if votes:
-            answers[track_id] = votes.most_common(1)[0][0]
-    return answers

@@ -8,6 +8,7 @@ writes everything to outputs/<video name>/:
     tracking.json              the same tracks in the JSON shape /tracking returns
     players.csv                one row per player per frame, for the T1 analytics
     teams/                     team from jumper colour (identify_players)
+    jumpers/                   jumper numbers and OCR votes per track
     movement/                  speed and distance per player, trajectory video
     tackles.json, tackles.csv  tackle events, per-frame tackle table
     workload.json, heatmaps/   distance, high-speed running, heatmaps
@@ -34,6 +35,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PIPELINE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
+from analysis_pipeline.identify_players.jumper_numbers import read_jumper_numbers  # noqa: E402
 from analysis_pipeline.detect_and_track import BROADCAST_TRACKER, DEFAULT_MODEL, run as detect_and_track  # noqa: E402
 from analysis_pipeline.tracking_json import to_legacy_json, write_player_table  # noqa: E402
 
@@ -153,7 +155,7 @@ def run_all(video, out_dir=None, tracks_csv=None, tracking=None,
     Pass tracks_csv and tracking (the /tracking JSON for the same video) to
     reuse saved tracks and skip detection, as player_service does.
     on_progress(done, total), if given, is called after tracking and after each
-    stage, counting tracking as one of the steps (total is 6).
+    stage, counting tracking as one of the steps (total is 7).
     """
     video = Path(video)
     out = Path(out_dir) if out_dir else ROOT / "outputs" / video.stem
@@ -163,7 +165,7 @@ def run_all(video, out_dir=None, tracks_csv=None, tracking=None,
         csv_path, legacy = Path(tracks_csv), tracking
         processed = len(legacy["tracking_results"])
     else:
-        print("1/6 Detecting and tracking players...")
+        print("1/7 Detecting and tracking players...")
         info = detect_and_track(video, model_path=model, tracker=BROADCAST_TRACKER,
                                 conf=conf, out_dir=out, stem="tracks",
                                 max_frames=max_frames)
@@ -187,6 +189,7 @@ def run_all(video, out_dir=None, tracks_csv=None, tracking=None,
 
     stages = [
         ("teams", lambda: stage_teams(video, tracking_json, out / "teams")),
+        ("jumpers", lambda: read_jumper_numbers(video, csv_path, out / "jumpers")),
         ("movement", lambda: stage_movement(video, csv_path, out / "movement")),
         ("tackles", lambda: stage_tackles(players_csv, out / "tackles.json")),
         ("workload", lambda: stage_workload(players_csv, out / "workload.json", out / "heatmaps")),
@@ -195,15 +198,16 @@ def run_all(video, out_dir=None, tracks_csv=None, tracking=None,
     if on_progress:
         on_progress(1, len(stages) + 1)  # tracking done
     for number, (name, stage) in enumerate(stages, start=2):
-        print(f"{number}/6 {name}...")
+        print(f"{number}/{len(stages) + 1} {name}...")
         try:
             results["stages"][name] = stage()
-        except Exception as e:  # one failed stage shouldn't stop the others
+        except Exception as e:
             results["errors"][name] = f"{type(e).__name__}: {e}"
             print(f"    {name} failed: {e}")
             traceback.print_exc(limit=1)
         if on_progress:
             on_progress(number, len(stages) + 1)
+
 
     (out / "results.json").write_text(json.dumps(results, indent=2, default=str))
     return results
@@ -211,7 +215,7 @@ def run_all(video, out_dir=None, tracks_csv=None, tracking=None,
 
 def main() -> None:
     """Command-line entry point: parse the arguments and call run_all()."""
-    p =argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("video", type=Path)
     p.add_argument("--model", type=Path, default=DEFAULT_MODEL)
     p.add_argument("--conf", type=float, default=0.3)

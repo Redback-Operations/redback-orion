@@ -44,6 +44,13 @@ The studio adds a review stage after tracking. It combines the temporary ID, rev
 
 Python 3.11 or 3.12 is recommended.
 
+The Studio must remain inside the Project Orion repository.
+Player crop extraction and jumper OCR are shared with
+`../analysis_pipeline/identify_players/`. Do not run the Studio
+from a standalone copied folder.
+
+
+
 Open a terminal in this folder and create a virtual environment.
 
 ```bash
