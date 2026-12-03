@@ -10,7 +10,7 @@ writes everything to outputs/<video name>/:
     teams/                     team from jumper colour (identify_players)
     jumpers/                   jumper numbers and OCR votes per track
     movement/                  speed and distance per player, trajectory video
-    tackles.json               tackle events
+    tackles.json, tackles.csv  tackle events, per-frame tackle table
     workload.json, heatmaps/   distance, high-speed running, heatmaps
     formation.mp4              team shape overlay
     results.json               summary of everything above, plus any stage errors
@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PIPELINE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from analysis_pipeline.identify_players.jumper_numbers import read_jumper_numbers
+from analysis_pipeline.identify_players.jumper_numbers import read_jumper_numbers  # noqa: E402
 from analysis_pipeline.detect_and_track import BROADCAST_TRACKER, DEFAULT_MODEL, run as detect_and_track  # noqa: E402
 from analysis_pipeline.tracking_json import to_legacy_json, write_player_table  # noqa: E402
 
@@ -88,6 +88,7 @@ def stage_movement(video, tracks_csv, out_dir):
     return {
         "metric_mode": result["movement_metrics"]["metric_mode"],
         "calibration_available": result["movement_metrics"]["calibration_available"],
+        "exported_tracks": result["movement_metrics"]["exported_tracks"],
         "jersey_clustering": result["jersey_clustering"],
         "players": players,
     }
@@ -96,12 +97,14 @@ def stage_movement(video, tracks_csv, out_dir):
 def stage_tackles(players_csv, out_path):
     """Find tackle events with the rule-based detector in tackle_detection.py.
 
-    Writes {"events": [...]} to out_path and returns the same dict.
+    Writes {"events": [...]} to out_path and the per-frame table next to it
+    as a .csv (what /tackle returns as csv_url), and returns the events dict.
     """
     import pandas as pd
     from analysis_pipeline.tackle_detection import detect_tackles
 
-    _, events = detect_tackles(pd.read_csv(players_csv))
+    frames, events = detect_tackles(pd.read_csv(players_csv))
+    frames.to_csv(out_path.with_suffix(".csv"), index=False)
     out_path.write_text(json.dumps({"events": events}, indent=2))
     return {"events": events}
 
@@ -146,11 +149,13 @@ def stage_formation(video, tracking_json, out_video):
 
 
 def run_all(video, out_dir=None, tracks_csv=None, tracking=None,
-            model=DEFAULT_MODEL, conf=0.3, max_frames=None) -> dict:
+            model=DEFAULT_MODEL, conf=0.3, max_frames=None, on_progress=None) -> dict:
     """Run every stage on one video, write results.json and return the results.
 
     Pass tracks_csv and tracking (the /tracking JSON for the same video) to
     reuse saved tracks and skip detection, as player_service does.
+    on_progress(done, total), if given, is called after tracking and after each
+    stage, counting tracking as one of the steps (total is 7).
     """
     video = Path(video)
     out = Path(out_dir) if out_dir else ROOT / "outputs" / video.stem
@@ -190,15 +195,18 @@ def run_all(video, out_dir=None, tracks_csv=None, tracking=None,
         ("workload", lambda: stage_workload(players_csv, out / "workload.json", out / "heatmaps")),
         ("formation", lambda: stage_formation(video, tracking_json, out / "formation.mp4")),
     ]
-
+    if on_progress:
+        on_progress(1, len(stages) + 1)  # tracking done
     for number, (name, stage) in enumerate(stages, start=2):
-        print(f"{number}/7 {name}...")
+        print(f"{number}/{len(stages) + 1} {name}...")
         try:
             results["stages"][name] = stage()
         except Exception as e:
             results["errors"][name] = f"{type(e).__name__}: {e}"
             print(f"    {name} failed: {e}")
             traceback.print_exc(limit=1)
+        if on_progress:
+            on_progress(number, len(stages) + 1)
 
 
     (out / "results.json").write_text(json.dumps(results, indent=2, default=str))
@@ -207,7 +215,7 @@ def run_all(video, out_dir=None, tracks_csv=None, tracking=None,
 
 def main() -> None:
     """Command-line entry point: parse the arguments and call run_all()."""
-    p =argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("video", type=Path)
     p.add_argument("--model", type=Path, default=DEFAULT_MODEL)
     p.add_argument("--conf", type=float, default=0.3)
