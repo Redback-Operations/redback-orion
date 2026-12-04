@@ -366,7 +366,12 @@ function GeneratedCrowdHeatmap({
 export default function CrowdMonitor() {
   const [isLive, setIsLive] = useState(true);
   const [crowdZones, setCrowdZones] = useState(generateCrowdData());
-  const [selectedZone, setSelectedZone] = useState(crowdZones[0]);
+
+  const [selectedZoneId, setSelectedZoneId] = useState(crowdZones[0].id);
+
+  const selectedZone =
+    crowdZones.find((zone) => zone.id === selectedZoneId) ?? crowdZones[0];
+
   const [viewMode, setViewMode] = useState("heatmap");
   const [heatmapDisplayMode, setHeatmapDisplayMode] = useState<"zones" | "image">("zones");
   const [timeRange, setTimeRange] = useState("live");
@@ -463,6 +468,16 @@ export default function CrowdMonitor() {
               Stadium crowd density and safety analytics
             </p>
           </div>
+
+          <div
+            role="note"
+            className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900"
+          >
+            <strong>Demo Mode:</strong> The crowd attendance, density,
+            heatmaps and alerts shown below are simulated data.
+            They do not represent real-time stadium conditions.
+          </div>
+
           {/* Announces only which zones are alerting, not the live percentages,
               so screen readers aren't interrupted on every 3s data refresh. */}
           <div role="status" className="sr-only">
@@ -581,7 +596,7 @@ export default function CrowdMonitor() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="live">Live Data</SelectItem>
+                <SelectItem value="live">Simulated Data</SelectItem>
                 <SelectItem value="1hour">Last Hour</SelectItem>
                 <SelectItem value="4hours">Last 4 Hours</SelectItem>
                 <SelectItem value="today">Today</SelectItem>
@@ -621,7 +636,7 @@ export default function CrowdMonitor() {
                     Stadium Crowd Heat Map
                   </CardTitle>
                   <CardDescription>
-                    Real-time crowd density across all stadium zones
+                    Simulated crowd density across stadium zones
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -644,7 +659,7 @@ export default function CrowdMonitor() {
                     {crowdZones.map((zone) => (
                       <button
                         key={zone.id}
-                        onClick={() => setSelectedZone(zone)}
+                        onClick={() => setSelectedZoneId(zone.id)}
                         className={`absolute transition-all duration-300 border-2 
                            hover:scale-105 hover:z-10 hover:shadow-xl hover:ring-2 hover:ring-white
                            border-transparent ${
@@ -794,7 +809,7 @@ export default function CrowdMonitor() {
                     className={`cursor-pointer transition-colors ${
                       selectedZone.id === zone.id ? "ring-2 ring-blue-500" : ""
                     }`}
-                    onClick={() => setSelectedZone(zone)}
+                    onClick={() => setSelectedZoneId(zone.id)}
                   >
                     <CardContent className="p-4">
                       <div className="flex items-center justify-between mb-3">

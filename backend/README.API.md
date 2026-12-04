@@ -34,12 +34,12 @@ http://localhost:8000/docs
 | POST | `/jobs/{job_id}/recover` | Recovers an interrupted or failed job |
 | GET | `/jobs/{job_id}/heatmap` | Returns the crowd heatmap for a job |
 | DELETE | `/jobs/{job_id}` | Deletes a job |
-| POST | `/players` | Sends a video to the player tracking service |
-| POST | `/crowd` | Sends a video to the crowd monitoring service |
-| GET | `/analysis/{job_id}` | Returns analysis results for a specific job |
-| GET | `/analytics/{job_id}` | Returns analytics results for a specific job |
-| GET | `/crowd/{job_id}` | Returns crowd monitoring results for a specific job |
-| GET | `/player-tracking/{job_id}` | Returns player tracking results for a specific job |
+| POST | `/api/players` | Sends a video to the player tracking service |
+| POST | `/api/crowd` | Sends a video to the crowd monitoring service |
+| GET | `/api/analysis/{job_id}` | Returns analysis results for a specific job |
+| GET | `/api/analytics/{job_id}` | Returns analytics results for a specific job |
+| GET | `/api/crowd/{job_id}` | Returns crowd monitoring results for a specific job |
+| GET | `/api/player-tracking/{job_id}` | Returns player tracking results for a specific job |
 
 ## Authentication
 
@@ -71,10 +71,10 @@ This allows the backend to provide more detailed information about processing an
 
 The job ID is also used when retrieving the results of a particular video:
 
-- `/analysis/{job_id}`
-- `/analytics/{job_id}`
-- `/crowd/{job_id}`
-- `/player-tracking/{job_id}`
+- `/api/analysis/{job_id}`
+- `/api/analytics/{job_id}`
+- `/api/crowd/{job_id}`
+- `/api/player-tracking/{job_id}`
 
 Using the job ID ensures that the results returned belong to the correct uploaded video rather than relying on the latest processed job.
 
