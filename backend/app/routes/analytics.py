@@ -289,7 +289,7 @@ def get_analysis(
 
 # Must be defined before /analytics/{job_id}, otherwise "latest" will interpret as a job_id
 # Endpoint to get the latest completed analysis for the current user
-@router.get("/analytics/latest")
+@router.get("/analytics/latest", response_model=AnalyticsResponse)
 def get_latest_analytics(
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -304,7 +304,9 @@ def get_latest_analytics(
             status_code=404,
             detail="No completed analysis is available",
         )
-
+        
+    _require_analysis_results(job)
+    
     return {
         "job_id": str(job.job_id),
         "status": job.status,
