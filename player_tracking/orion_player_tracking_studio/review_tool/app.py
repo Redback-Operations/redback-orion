@@ -10,11 +10,15 @@ from collections import defaultdict
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from .core import ReviewProject, TrackRow, ReviewEvent, format_timestamp, find_review_events, run_ocr
+from .core import ReviewProject, TrackRow, ReviewEvent, format_timestamp, find_review_events
+from analysis_pipeline.identify_players.jumper_numbers import run_ocr
 from .camera import analyze_camera
 from .guide import build_guide
 from .tracking import inspect_model, track_video
-from .vision import extract_track_crops, suggest_teams
+from analysis_pipeline.identify_players.player_crops import (
+    extract_track_crops,
+    suggest_teams,
+)
 
 
 ROOT = Path(__file__).resolve().parent.parent

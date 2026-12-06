@@ -51,14 +51,21 @@ Zone assignment occurs for every processed frame, so a player's zone can change 
 
 ## Installation
 
-Python 3.10-3.12 is recommended.
-
+Forward-50 uses the same environment as the player_tracking pipeline. For installation, follow the steps from the player_tracking README:
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r ../requirements.txt
-cp config.example.json config.json
+cd player_tracking/player_service
+uv venv .venv --python 3.11
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+uv pip install -r requirements.txt
+cd ..
 ```
+Run all the commands below from the player_tracking folder.
+
+Then, copy the example config:
+```bash
+cp experiments/forward50_analysis/config.example.json experiments/forward50_analysis/config.json
+```
+
 
 The first tracking run may download the selected pretrained YOLO model.
 
@@ -67,11 +74,12 @@ The first tracking run may download the selected pretrained YOLO model.
 The camera view must be calibrated before analysis:
 
 ```bash
-python calibrate_zones.py \
-  --video input/joondalup.mp4 \
-  --config config.json \
-  --time 0
+python experiments/forward50_analysis/calibrate_zones.py \
+  --video data/videos/f50_clip_2.mp4 \
+  --config experiments/forward50_analysis/config.json \
+  --time 6
 ```
+Time is set to 6 seconds as the calibration is used on a snapshot in the middle of a 10 second clip. Change time as needed. 
 
 The calibration tool asks the user to outline:
 
@@ -87,10 +95,10 @@ Click at least three points around each boundary and press **Enter** to save it.
 ## Running the Program
 
 ```bash
-python forward50_tracker.py \
-  --video input/joondalup.mp4 \
-  --config config.json \
-  --output output
+python experiments/forward50_analysis/forward50_tracker.py \
+  --video data/videos/f50_clip_2.mp4 \
+  --config experiments/forward50_analysis/config.json \
+  --output outputs/f50_clip_2
 ```
 
 ## Outputs
@@ -107,16 +115,51 @@ The program produces:
 Run the automated tests using:
 
 ```bash
-python -m unittest discover -s tests -v
+python -m pytest experiments/forward50_analysis/tests
 ```
 
 Validate the output data using:
 
 ```bash
-python validate_outputs.py --output output
+python experiments/forward50_analysis/validate_outputs.py --output outputs/f50_clip_2
 ```
 
-The outputs should also be visually checked to confirm that the calculated ground points appear near the players' feet and that the displayed zone labels match the CSV records. The pipeline has been tested on multiple behind-goal videos with different camera views.
+The outputs should also be visually checked to confirm that the calculated ground points appear near the players' feet and that the displayed zone labels match the CSV records. The pipeline has been tested on a 10 second clip. 
+
+## Sprint 3 run: clip 2
+
+Clip: Brisbane vs Port Adelaide, Q4 10:59 on the game clock, cut from
+broadcast_brisbane_portadelaide.mp4 at 1:55:22-1:55:35 (13 s). Analysed from 2 s to 10 s,
+where the camera is steady (it pans before and after).
+
+Results (run_summary.json): 200 frames, 2,126 detections, 1,793 inside the forward 50,
+1,785 assigned a zone (99.55%). Detections by zone: left_half_forward 616,
+right_half_forward 694, central_corridor 472, left_pocket 3, right_pocket 0,
+unassigned 8, outside 333. 60 unique tracking IDs, about 35 frames each on average.
+
+How the zones were drawn:
+Zone naming: zones are named from the attacking team's view. The camera is behind the
+goals looking up the field and the attackers face the camera, so the image is mirrored:
+left_pocket and left_half_forward appear on the right of the screen, and right_pocket and
+right_half_forward on the left. When calibrating, the tool prompts for left_pocket first,
+but that zone is drawn on the right side of the screen.
+
+- Forward 50: goal line (bottom edge drawn under the scoreboard bar) to the 50 m arc.
+- Central corridor follows the goal square's side lines, not the posts.
+- Pocket/half-forward boundary about 60% of the way up from the goal line to the arc.
+
+Observations: umpires are counted as players; the pockets are nearly empty because play
+was up the field; a few players are missed; labels overlap when players are close.
+The 99.55% reflects that the zones tile the forward 50 with no gaps, not accuracy.
+
+Limits: the camera is steady only in this window, the full forward-50 is not in frame, the sides near the boundary are cropped, and many short tracking IDs mean per-track zones are weak.
+
+Source video can be found in the team Drive folder "afl_player_tracking".
+
+```bash
+ffmpeg -ss 1:55:22 -i data/videos/broadcast_brisbane_portadelaide.mp4 -t 13 -c:v libx264 -crf 18 -preset veryfast -an data/videos/f50_clip_2.mp4
+```
+
 
 ## Planned Umpire Exclusion
 
