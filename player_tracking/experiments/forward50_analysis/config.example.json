@@ -1,5 +1,5 @@
 {
-  "model": "yolo11n.pt",
+  "model": "models/player_ref_best.pt",
   "tracker": "botsort.yaml",
   "confidence_threshold": 0.35,
   "person_class_id": 0,
