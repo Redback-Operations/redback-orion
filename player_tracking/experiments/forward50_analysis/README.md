@@ -48,6 +48,8 @@ Zone assignment occurs for every processed frame, so a player's zone can change 
 - `validate_outputs.py` - validates the generated CSV data.
 - `config.example.json` - contains the model, processing and zone settings.
 - `tests/test_geometry.py` - contains the automated geometry tests.
+- `zone_summary.py` - collapses the per-frame zones into one summary row per tracking ID.
+- `tests/test_zone_summary.py` - contains the automated zone summary tests.
 
 ## Installation
 
@@ -109,6 +111,7 @@ The program produces:
 - `player_positions.csv` - contains each detection's frame, ID, confidence, bounding box, ground location and zone.
 - `zone_occupancy.csv` - contains the number of detected players in each zone per frame.
 - `run_summary.json` - contains processing information, results and limitations.
+- `zone_summary.csv` - one row per tracking ID: frames seen, `top_zone` (the label with the most frames, which can be `outside` or `unassigned`; ties go to the earlier label in the zone list) and the share of frames in each zone. A row is one track, not one player, so a player who gets new IDs after being hidden appears several times. Short tracks give a weak answer, so check `frames_seen`.
 
 ## Testing and Validation
 
@@ -184,6 +187,5 @@ The feature will be tested using manually labelled sample frames to measure how 
 - Reduce tracking-ID switches.
 - Improve handling of camera movement.
 - Add team and jersey-number information where reliable.
-- Produce a summarized zone for each tracked player.
 - Add `job_id` and `video_id` fields for backend integration.
 - Connect the pipeline to the Project Orion upload workflow.
