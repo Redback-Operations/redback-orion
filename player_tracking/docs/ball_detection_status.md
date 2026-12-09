@@ -1,6 +1,81 @@
 # Ball Detection Pilot — Current Status
 
+## T3 harder holdout (v2, 9 Dec 2026)
+
+### What changed
+
+The 8 Dec result below (YOLO11x finds the ball on 47 of 47 frames) was on easy
+frames. Holdout v2 adds 75 frames from the same clip: a kick with the ball high
+in the air against the crowd (100–124), a wide shot behind the goals with a
+small ball near the boundary and then in the air (325–349), and a player holding
+the ball in a group (550–574). See `evaluation/ball_holdout/README.md`.
+
+Evaluation set: v1 + v2 = **119 frames, 117 with a ball, 2 empty** (109 and 110,
+ball kicked out of shot). 6 uncertain frames left out. Whole frame, imgsz 1280,
+confidence 0.05, COCO class 32 `sports ball`, hit = IoU ≥ 0.3.
+
+### Results (117 ball frames)
+
+| Model | Hits | Recall | Recall at IoU 0.5 | v1 (47) | Kick 100–124 (23) | Behind goals 325–349 (22) | Held 550–574 (25) | Empty frames with a box (of 2) | ms per frame, Mac GPU (MPS) | ms per frame, CPU |
+|---|---|---|---|---|---|---|---|---|---|---|
+| YOLO11n | 61 | 0.521 | 0.521 | 44 | 9 | 0 | 8 | 2 | – | 38 |
+| YOLO11s | 82 | 0.701 | 0.684 | 47 | 17 | 1 | 17 | 1 | – | 64 |
+| **YOLO11m** | **91** | **0.778** | **0.769** | **47** | **17** | **2** | **25** | **1** (conf 0.09) | **38** | **135** |
+| YOLO11x | 88 | 0.752 | 0.735 | 47 | 16 | 0 | 25 | 0 | 98 | 301 |
+| YOLO11m, tiled 640 | 86 | 0.735 | – | 47 | 10 | 6 | 23 | 1 | – | – |
+| YOLO11x, tiled 640 | 84 | 0.718 | – | 46 | 10 | 3 | 25 | 1 | – | – |
+
+Times are inference only on an M4 Pro MacBook (30 frames after warm-up, imgsz
+1280). Tiled runs put more than one box on most frames (m: 305 boxes for 119
+frames).
+
+### What it shows
+
+- **Pretrained models can't find a ball in the air against the crowd.** Every
+  model misses almost all of 325–349 (0 to 2 of 22, tiling 6 at best) and the
+  wide part of the kick (frames 114–119). These are the frames ball tracking
+  needs most: kicks and contests near goal.
+- Visible and held balls are solved: YOLO11m and x get all of v1 and all 25
+  held-ball frames.
+- YOLO11m matches x on recall (0.78 vs 0.75) at 2 to 2.5 times the speed. At 38 ms
+  per frame on the Mac GPU, every frame of a full match (about 180,000 frames)
+  takes about 2 hours; every 5th frame about 25 minutes.
+- Tiling doesn't fix small balls here and adds many wrong boxes.
+- False positives are still barely measured: only 2 empty frames. YOLO11m's one
+  wrong box on an empty frame was at confidence 0.09, so a 0.1 threshold would
+  remove it.
+
+### Decision
+
+1. **Pretrained baseline: YOLO11m, `sports ball`, whole frame** (replaces
+   YOLO11x from 8 Dec). Use it now for ball-in-view % and for possession work.
+2. **Part 1 step 3 (train our own AFL ball detector) is now needed**, aimed at
+   balls in the air and small balls against the crowd. Fine-tune YOLO11m on
+   AFL frames from other matches (never St Kilda vs North Melbourne), with
+   ball-free frames included so false positives don't rise, and measure on this
+   holdout.
+3. Holdout v3: add ball-free shots (crowd, bench, replays, close-ups) so false
+   positives can be measured properly.
+
+### Reproduce
+
+From `player_tracking/` on branch `feature/player-ball-baseline` (PR #187):
+
+```bash
+GT=data/ball_holdout_v2/ball_holdout_stknm_v1v2_eval.zip
+for m in n s m x; do
+  python experiments/ball_tracking/evaluate_temporal_tracker.py --ground-truth $GT --expected-total-frames 125 \
+    --model yolo11$m.pt --ball-class 32 --output-dir outputs/ball_eval_v2/yolo11$m
+done
+# tiled: add --tile 640
+```
+
+Per-segment counts come from each run's `tracker_evaluation_per_frame.csv`
+(`source_frame`, `ground_truth`, `detector_max_iou`).
+
 ## T3 rebuild: new baseline (8 Dec 2026)
+
+Superseded by the v2 section above: these frames were the easy cases.
 
 ### Why the numbers start again
 
