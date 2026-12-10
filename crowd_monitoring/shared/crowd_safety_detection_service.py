@@ -5,6 +5,7 @@ from typing import Any
 
 from fire_detection.main import process_video as process_fire
 from stampede_detection.main import analyze_stampede
+from shared.timing import timed
 
 # Set CROWD_ENABLE_STAMPEDE=false to skip stampede detection (e.g. on machines
 # without CUDA). Zones then report no stampede events.
@@ -92,11 +93,13 @@ def process_safety_detection(
         "frames": frames,
     }
 
-    fire_result = process_fire(
-        frame_metadata=fire_input,
-        camera_id=camera_id,
-        zone_id=zone_id,
-    )
+    timings = {}
+    with timed("fire", timings, verbose=False):
+        fire_result = process_fire(
+            frame_metadata=fire_input,
+            camera_id=camera_id,
+            zone_id=zone_id,
+        )
 
     # --------------------------------------------------
     # STAMPEDE DETECTION
@@ -139,4 +142,8 @@ def process_safety_detection(
         "video_id": video_id,
         "fire": fire_result,
         "stampede": normalized_stampede,
+        "profile": {
+            "fire": {"elapsed_ms": timings["fire"], "input_frames": len(frames)},
+            "stampede": stampede_result.get("profile"),
+        },
     }
