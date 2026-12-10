@@ -8,6 +8,7 @@ from typing import Optional, Dict
 import argparse
 import json
 import os
+from time import perf_counter
 
 import cv2
 import numpy as np
@@ -1654,10 +1655,15 @@ def analyse_video(
     video_id: str,
     camera_id: str,
     zone_id: str,
+    *,
+    profile: dict | None = None,
 ):
 
     import torch
     from ultralytics import YOLO
+
+    if profile is None:
+        profile = {}
 
     from huggingface_hub import (
         hf_hub_download
@@ -1752,6 +1758,8 @@ def analyse_video(
     print("=" * 70)
 
     device = 0 if torch.cuda.is_available() else "cpu"
+    tracking_started = perf_counter()
+    tracked_frames = 0
     tracking_rows = []
 
     for frame_data in prepared_frames:
@@ -1786,6 +1794,7 @@ def analyse_video(
             verbose=False,
         )
 
+        tracked_frames += 1
         result = results[0]
 
         if (
@@ -1873,6 +1882,11 @@ def analyse_video(
                 }
             )
 
+    profile.update(
+        device="cuda:0" if device == 0 else device,
+        tracked_frames=tracked_frames,
+        tracking_ms=round((perf_counter() - tracking_started) * 1000, 1),
+    )
     tracking_data = pd.DataFrame(
         tracking_rows
     )
@@ -2095,6 +2109,7 @@ def analyse_video(
         config=config,
     )
 
+    flow_started = perf_counter()
     flow_rows = []
 
     for frame_data in prepared_frames:
@@ -2150,6 +2165,10 @@ def analyse_video(
             }
         )
 
+    profile.update(
+        optical_flow_frames=len(flow_rows),
+        optical_flow_ms=round((perf_counter() - flow_started) * 1000, 1),
+    )
     flow_data = pd.DataFrame(
         flow_rows
     )
