@@ -366,6 +366,22 @@ def _run_monitoring_pipeline(data: dict) -> tuple[dict, dict]:
 
     _print_benchmark_report(detection_result, timings, fire_result, stampede_result)
     payload["stage_timings_ms"] = timings
+    video_timings = detection_result.get("video_processing_timings") or {}
+    crowd_summary = detection_result.get("detection_summary") or {}
+    profile = {
+        "video": {
+            "decoding_ms": round(video_timings.get("decoding_seconds", 0) * 1000, 1),
+            "sampled_frames": video_timings.get("sampled_frames"),
+        },
+        "crowd": {
+            "inference_ms": round(crowd_summary.get("total_detection_seconds", 0) * 1000, 1),
+            "inference_frames": crowd_summary.get("frames_detected"),
+            "device": crowd_summary.get("device"),
+        },
+        **safety_result["profile"],
+    }
+    payload["profile"] = profile
+    aggregated_result["profile"] = profile
     payload["safety_status"] = safety_status
     aggregated_result["stage_timings_ms"] = timings
     aggregated_result["safety_status"] = safety_status
