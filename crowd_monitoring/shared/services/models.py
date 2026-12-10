@@ -297,6 +297,7 @@ class SafetyStageStatus(BaseModel):
 
 
 class CrowdPipelineResponse(BaseModel):
+    profile: dict = Field(default_factory=dict)
     safety_status: SafetyStageStatus
     video_id: str = Field(..., examples=["match_01"])
     summary: SummaryMetrics
@@ -335,6 +336,7 @@ class AggregatedCrowdResponse(BaseModel):
 
 
 class StadiumMonitoringResponse(BaseModel):
+    profile: dict = Field(default_factory=dict)
     safety_status: SafetyStageStatus
     stadium_id: str
     video_id: str
