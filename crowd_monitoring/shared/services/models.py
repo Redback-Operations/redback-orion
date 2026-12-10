@@ -1,7 +1,7 @@
 """Pydantic models for FastAPI request and response schemas."""
 
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Literal, Optional
 
 
 class BoundingBoxDetection(BaseModel):
@@ -291,7 +291,13 @@ class RiskZoneResponse(BaseModel):
     recommendations: list[str]
 
 
+class SafetyStageStatus(BaseModel):
+    fire: Literal["completed"]
+    stampede: Literal["completed", "skipped"]
+
+
 class CrowdPipelineResponse(BaseModel):
+    safety_status: SafetyStageStatus
     video_id: str = Field(..., examples=["match_01"])
     summary: SummaryMetrics
     peak_crowd_frame: dict | PeakCrowdFrame = Field(default_factory=dict)
@@ -329,6 +335,7 @@ class AggregatedCrowdResponse(BaseModel):
 
 
 class StadiumMonitoringResponse(BaseModel):
+    safety_status: SafetyStageStatus
     stadium_id: str
     video_id: str
     timestamp: str
