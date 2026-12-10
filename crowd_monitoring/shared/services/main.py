@@ -198,6 +198,19 @@ def demo_page():
       margin: 0 0 12px;
       font-size: 1.05rem;
     }
+    .safety-results {
+      margin-bottom: 20px;
+    }
+    .safety-results table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+    }
+    .safety-results th,
+    .safety-results td {
+      padding: 8px;
+      border-bottom: 1px solid var(--line);
+    }
     .empty {
       padding: 20px;
       border: 1px dashed var(--line);
@@ -259,6 +272,17 @@ def demo_page():
         </div>
       </div>
 
+      <section class="panel visual safety-results" aria-labelledby="safetyHeading">
+        <h2 id="safetyHeading">Safety Detection</h2>
+        <p id="safetyStatus" class="subvalue"></p>
+        <table id="safetyTable">
+          <thead>
+            <tr><th scope="col">Zone</th><th scope="col">Fire</th><th scope="col">Stampede</th></tr>
+          </thead>
+          <tbody id="safetyZones"></tbody>
+        </table>
+      </section>
+
       <div class="grid">
         <div class="panel visual">
           <h2>Peak Crowd Frame</h2>
@@ -284,6 +308,9 @@ def demo_page():
     const runBtn = document.getElementById("runBtn");
     const statusEl = document.getElementById("status");
     const resultsEl = document.getElementById("results");
+    const safetyStatus = document.getElementById("safetyStatus");
+    const safetyTable = document.getElementById("safetyTable");
+    const safetyZones = document.getElementById("safetyZones");
 
     function artifactUrl(path) {
       return path ? `/artifacts/${path}` : "";
@@ -308,6 +335,36 @@ def demo_page():
       ];
     }
 
+    function detectionText(zone, detector, status) {
+      if (status === "skipped") return "Skipped";
+      if (status !== "completed" || typeof zone[detector] !== "boolean") return "Unavailable";
+      if (!zone[detector]) return "No event detected";
+      const severity = zone[detector + "_severity"];
+      const confidence = zone[detector + "_confidence"];
+      return [
+        "Detected",
+        severity && severity !== "NONE" ? severity : "",
+        confidence == null ? "" : `${Math.round(confidence * 100)}% confidence`
+      ].filter(Boolean).join(" · ");
+    }
+
+    function showSafetyResults(status, zones) {
+      const stageLabels = { completed: "Completed", skipped: "Skipped" };
+      const fire = stageLabels[status.fire] || "Unavailable";
+      const stampede = stageLabels[status.stampede] || "Unavailable";
+      const entries = Object.entries(zones);
+      const zoneSummary = entries.length ? "" : " · No zone results";
+      safetyStatus.textContent = `Fire: ${fire} · Stampede: ${stampede}${zoneSummary}`;
+      safetyTable.classList.toggle("hidden", entries.length === 0);
+      safetyZones.replaceChildren();
+      for (const [zoneId, zone] of entries) {
+        const row = safetyZones.insertRow();
+        row.insertCell().textContent = zoneId;
+        row.insertCell().textContent = detectionText(zone, "fire", status.fire);
+        row.insertCell().textContent = detectionText(zone, "stampede", status.stampede);
+      }
+    }
+
     async function runDemo() {
       runBtn.disabled = true;
       statusEl.className = "status";
@@ -315,7 +372,7 @@ def demo_page():
       resultsEl.classList.add("hidden");
 
       try {
-        const response = await fetch("/process-crowd-detection", {
+        const response = await fetch("/process-stadium-monitoring", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -324,11 +381,12 @@ def demo_page():
           })
         });
 
-        const payload = await response.json();
+        const stadium = await response.json();
         if (!response.ok) {
-          throw new Error(payload.detail || JSON.stringify(payload));
+          throw new Error(stadium.detail || JSON.stringify(stadium));
         }
 
+        const payload = stadium.crowd;
         const summary = payload.summary || {};
         const peakFrame = payload.peak_crowd_frame || {};
         const densityExtremes = payload.density_extremes || {};
@@ -348,6 +406,7 @@ def demo_page():
         setImage("anomalyFrame", (payload.anomaly_visual || {}).image_path);
         setImage("heatmap", (payload.heatmap || {}).image_path);
         setImage("chart", (payload.time_series_chart || {}).image_path);
+        showSafetyResults(stadium.safety_status || {}, stadium.zones || {});
 
         resultsEl.classList.remove("hidden");
         statusEl.textContent = "Completed.";
