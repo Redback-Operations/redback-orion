@@ -1656,6 +1656,7 @@ def analyse_video(
     zone_id: str,
 ):
 
+    import torch
     from ultralytics import YOLO
 
     from huggingface_hub import (
@@ -1750,6 +1751,7 @@ def analyse_video(
     )
     print("=" * 70)
 
+    device = 0 if torch.cuda.is_available() else "cpu"
     tracking_rows = []
 
     for frame_data in prepared_frames:
@@ -1769,7 +1771,7 @@ def analyse_video(
 
             source=frame,
 
-            device=0,
+            device=device,
 
             conf=0.30,
 
