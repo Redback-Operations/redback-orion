@@ -8,7 +8,7 @@ This project analyses behind-goal Australian football footage and converts playe
 
 1. The user loads a football video.
 2. The Forward-50 boundary and five zones are manually calibrated.
-3. YOLO detects people in each video frame.
+3. YOLO detects players in each video frame (player_ref_best.pt separates players from umpires).
 4. BoT-SORT assigns tracking IDs.
 5. The program calculates each person's location using the bottom-centre of their bounding box.
 6. The location is checked against the Forward-50 and zone polygons.
@@ -66,8 +66,11 @@ Then, copy the example config:
 cp experiments/forward50_analysis/config.example.json experiments/forward50_analysis/config.json
 ```
 
-
 The first tracking run may download the selected pretrained YOLO model.
+
+The default model, models/player_ref_best.pt, is not stored in the repo. Download it from
+player_tracking/ with `python training/download_models.py player_ref_best.pt` (see
+docs/setup.md).
 
 ## Calibrating a Video
 
@@ -161,13 +164,30 @@ ffmpeg -ss 1:55:22 -i data/videos/broadcast_brisbane_portadelaide.mp4 -t 13 -c:v
 ```
 
 
-## Planned Umpire Exclusion
+## Umpire Exclusion
 
-The current YOLO model detects the general person class, so umpires can sometimes be included as players. Umpire exclusion is planned but is not implemented in the current version.
+Umpires are excluded by using our own model, models/player_ref_best.pt, which separates
+PLAYER (class 0) from REF (class 1). With "person_class_id": 0 in config.json, only
+players are tracked. The earlier idea of checking jumper colours is not needed.
 
-The proposed method is to crop the clothing area of each detected person and use colour analysis to classify the detection as a `player`, `umpire` or `uncertain`. Detections that confidently match the configured umpire uniform colours will be excluded from player and zone totals, while uncertain detections will remain but be flagged for review.
+### Model comparison
 
-The feature will be tested using manually labelled sample frames to measure how many umpires are correctly removed and whether any actual players are incorrectly excluded.
+Compared yolo11n.pt (general person model) with player_ref_best.pt on 10 hand-counted
+frames from clip 2, counting people inside the forward 50 outline. 
+
+| Model | Umpires counted as players | Players missed | Players correctly counted |
+|---|---|---|---|
+| yolo11n.pt | 13 of 20 (65%) | 21 of 100 (21%) | 79 of 100 |
+| player_ref_best.pt | 0 of 20 (0%) | 8 of 100 (8%) | 92 of 100 |
+
+Conclusion: player_ref_best.pt removes umpires from the player count and misses fewer
+players, so it is now the default model in config.example.json.
+
+Limits: 10 frames from one 8 s clip (frames 0.8 s apart, so not independent); hand counts
+near the outline are a judgement call; frames 1-3 have the outline up to about 20 px off
+because the camera drifts slightly; check whether the model was trained on this match.
+
+Some frames contained a gap between the real 50-metre line and the calibrated line. Only players inside the calibrated line were measured for model selection. 
 
 ## Current Limitations
 
@@ -177,10 +197,10 @@ The feature will be tested using manually labelled sample frames to measure how 
 - Players can receive new tracking IDs after occlusion or leaving the frame.
 - Umpires and other people may be detected as players.
 - Labels can overlap when several players are close together.
+- Some frames contain a gap between the real 50-metre line and the callibrated zone, meaning some players that are inside the forward-50 are not correctly identified.
 
 ## Future Improvements
 
-- Implement and test umpire exclusion.
 - Reduce tracking-ID switches.
 - Improve handling of camera movement.
 - Add team and jersey-number information where reliable.
