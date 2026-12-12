@@ -221,7 +221,7 @@ export default function JobResults({ job, analytics, analyticsError }: JobResult
             {player ? (
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-                  <StatTile label="Players tracked" value={formatCount(player.tracking.unique_player_ids)} hint="unique track IDs" />
+                  <StatTile label="Track IDs" value={formatCount(player.tracking.unique_track_ids)} hint="not distinct players" />
                   <StatTile label="Avg per frame" value={formatCount(player.tracking.average_players_per_frame, 1)} />
                   <StatTile label="Peak in frame" value={formatCount(player.tracking.peak_players_in_frame)} />
                   <StatTile label="Confidence" value={formatPercent(player.tracking.average_detection_confidence)} hint="average detection" />

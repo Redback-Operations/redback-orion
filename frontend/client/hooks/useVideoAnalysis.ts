@@ -1,12 +1,17 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { downloadText } from "@/lib/download";
-import { BACKEND_URL } from "@/lib/config";
+import { downloadJSON, downloadText } from "@/lib/download";
+import { loadJobResults } from "@/lib/jobResults";
 import { getAccessToken, isDemoToken } from "@/lib/auth";
-import type {
-  BackendStatusResponse,
-  ProcessingQueueItem,
-} from "@/components/dashboard/types";
+import { backendApi, isApiError } from "@/lib/backendApi";
+import { getFriendlyThrownMessage } from "@/lib/errors";
+import {
+  applyJobDetail,
+  applyJobStatus,
+  canRetry,
+} from "@/lib/jobQueue";
+import type { JobStatusResponse } from "@shared/api";
+import type { ProcessingQueueItem } from "@/components/dashboard/types";
 import {
   convertBackendDataToHTML,
   convertBackendDataToText,
@@ -14,15 +19,34 @@ import {
   generateDashboardPDF,
 } from "@/components/dashboard/reportUtils";
 
+/** Status checks in a row that may fail (network or 5xx) before giving up. */
+const MAX_POLL_FAILURES = 3;
+const POLL_RETRY_DELAY_MS = 4000;
+
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal.aborted) return reject(new DOMException("Aborted", "AbortError"));
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(new DOMException("Aborted", "AbortError"));
+      },
+      { once: true },
+    );
+  });
+
+/** Network trouble or a server error: worth checking again. */
+const isTransient = (error: unknown) =>
+  !isApiError(error) || error.status === 0 || error.status >= 500;
+
 /**
  * Upload, backend polling, processing queue and export logic for the Video Analysis tab.
  * Lives above the tabs so uploads keep progressing while the user is on another tab.
  */
 export function useVideoAnalysis() {
   const navigate = useNavigate();
-  const [activeQueueItemId, setActiveQueueItemId] = useState<string | null>(
-    null,
-  );
 
   // Video upload states
   const [selectedVideoFile, setSelectedVideoFile] = useState<File | null>(null);
@@ -34,263 +58,203 @@ export function useVideoAnalysis() {
   const [videoAnalysisError, setVideoAnalysisError] = useState<string | null>(
     null,
   );
-  const [currentJobId, setCurrentJobId] = useState<string | null>(null);
   const [selectedAnalysisType, setSelectedAnalysisType] =
     useState("highlights");
   const [selectedFocusAreas, setSelectedFocusAreas] = useState<string[]>([]);
 
   // Analysis view modal state
   const [viewModalOpen, setViewModalOpen] = useState(false);
-  const [selectedAnalysisItem, setSelectedAnalysisItem] = useState<any>(null);
+  const [selectedAnalysisId, setSelectedAnalysisId] = useState<string | null>(
+    null,
+  );
 
   // Processing Queue state - starts empty, only shows actual uploads
   const [processingQueue, setProcessingQueue] = useState<ProcessingQueueItem[]>(
     [],
   );
 
-  const retryProcessing = (itemId: string) => {
-    setProcessingQueue((prev) =>
-      prev.map((item) =>
-        item.id === itemId
-          ? {
-              ...item,
-              status: "queued",
-              progress: 0,
-              processingStage: "queue_waiting",
-              retryCount: item.retryCount + 1,
-              estimatedCompletion: new Date(
-                Date.now() + Math.random() * 3600000 + 1800000,
-              ).toISOString(),
-              // If this was a UI-controlled item, it should remain so after retry
-              isUIControlled: item.isUIControlled || false,
-            }
-          : item,
+  /** The job the upload card above the queue is showing progress for. */
+  const currentJobRef = useRef<string | null>(null);
+  /** One poller per job id, so a retry and a new upload can run side by side. */
+  const pollers = useRef(new Map<string, AbortController>());
+
+  useEffect(() => {
+    const active = pollers.current;
+    return () => {
+      active.forEach((controller) => controller.abort());
+      active.clear();
+    };
+  }, []);
+
+  const updateItem = useCallback(
+    (id: string, update: (item: ProcessingQueueItem) => ProcessingQueueItem) =>
+      setProcessingQueue((prev) =>
+        prev.map((item) => (item.id === id ? update(item) : item)),
       ),
-    );
+    [],
+  );
+
+  /**
+   * Polls GET /status/{jobId} until the job finishes, then loads the job
+   * detail for each service's error message. A few network or server errors
+   * in a row are retried; after that the item shows "Check again".
+   */
+  const watchJob = useCallback(
+    async (jobId: string) => {
+      pollers.current.get(jobId)?.abort();
+      const controller = new AbortController();
+      pollers.current.set(jobId, controller);
+      const { signal } = controller;
+      const isCurrent = () => currentJobRef.current === jobId;
+
+      let failures = 0;
+      let final: JobStatusResponse | undefined;
+      try {
+        for (;;) {
+          try {
+            final = await backendApi.pollJobStatus(jobId, {
+              signal,
+              onUpdate: (status) => {
+                failures = 0;
+                updateItem(jobId, (item) => applyJobStatus(item, status));
+                if (isCurrent()) setVideoAnalysisProgress(status.progress);
+              },
+            });
+            break;
+          } catch (error) {
+            if (signal.aborted) return;
+            failures += 1;
+            if (failures >= MAX_POLL_FAILURES || !isTransient(error)) {
+              const message = `Couldn't check the job's status: ${getFriendlyThrownMessage(error)}`;
+              updateItem(jobId, (item) => ({ ...item, pollError: message }));
+              if (isCurrent()) {
+                setIsVideoAnalyzing(false);
+                setVideoAnalysisError(message);
+              }
+              return;
+            }
+            await sleep(POLL_RETRY_DELAY_MS, signal);
+          }
+        }
+
+        if (!final) return;
+        const finished = final;
+        // /status only has one combined error; /jobs/{id} has one per service.
+        if (final.status !== "done") {
+          try {
+            const job = await backendApi.getJob(jobId);
+            if (signal.aborted) return;
+            updateItem(jobId, (item) => applyJobDetail(item, job));
+          } catch {
+            // Keep what /status said; the item still shows final.error.
+            updateItem(jobId, (item) => ({
+              ...item,
+              failureReason: item.failureReason ?? finished.error ?? null,
+            }));
+          }
+        }
+
+        if (isCurrent()) {
+          currentJobRef.current = null;
+          setIsVideoAnalyzing(false);
+          setVideoAnalysisProgress(100);
+          setVideoAnalysisComplete(
+            final.status === "done" || final.status === "partial",
+          );
+          setVideoAnalysisError(
+            final.status === "done"
+              ? null
+              : final.status === "partial"
+                ? "Part of the analysis failed. See the processing queue to retry it."
+                : (final.failure_reason ?? final.error ?? "Analysis failed."),
+          );
+          // Partial jobs stay here so the queue can show what failed and retry it.
+          if (final.status === "done" && final.results?.crowd) {
+            navigate(`/crowd-monitor?jobId=${encodeURIComponent(jobId)}`);
+          }
+        }
+      } catch {
+        // Aborted while waiting between retries: nothing to do.
+      } finally {
+        if (pollers.current.get(jobId) === controller) {
+          pollers.current.delete(jobId);
+        }
+      }
+    },
+    [navigate, updateItem],
+  );
+
+  /** Re-runs the failed service of a partial job, then polls it again. */
+  const retryProcessing = async (itemId: string) => {
+    const item = processingQueue.find((i) => i.id === itemId);
+    if (!item || !item.jobId || !canRetry(item)) return;
+    const jobId = item.jobId;
+
+    updateItem(itemId, (i) => ({ ...i, isRetrying: true, pollError: null }));
+    try {
+      const response = await backendApi.retryJob(jobId);
+      updateItem(itemId, (i) => ({
+        ...i,
+        isRetrying: false,
+        status: "analyzing",
+        progress: 0,
+        processingStage: "video_analysis",
+        retryCount: response.retry_count,
+        completedTime: null,
+        failureReason: null,
+        errors: null,
+      }));
+      void watchJob(jobId);
+    } catch (error) {
+      updateItem(itemId, (i) => ({
+        ...i,
+        isRetrying: false,
+        pollError: `Retry failed: ${getFriendlyThrownMessage(error)}`,
+      }));
+    }
+  };
+
+  /** Starts polling again after status checks gave up. */
+  const recheckStatus = (itemId: string) => {
+    const item = processingQueue.find((i) => i.id === itemId);
+    if (!item?.jobId) return;
+    updateItem(itemId, (i) => ({ ...i, pollError: null }));
+    if (currentJobRef.current === item.jobId) {
+      setIsVideoAnalyzing(true);
+      setVideoAnalysisError(null);
+    }
+    void watchJob(item.jobId);
   };
 
   const removeFromQueue = (itemId: string) => {
+    pollers.current.get(itemId)?.abort();
+    if (currentJobRef.current === itemId) {
+      currentJobRef.current = null;
+      setIsVideoAnalyzing(false);
+    }
     setProcessingQueue((prev) => prev.filter((item) => item.id !== itemId));
   };
-  useEffect(() => {
-    if (!currentJobId) return;
-
-    const interval = setInterval(async () => {
-      try {
-        const token = getAccessToken();
-        if (!token) {
-          throw new Error("Missing login token");
-        }
-
-        const response = await fetch(`${BACKEND_URL}/status/${currentJobId}`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        });
-        const data: BackendStatusResponse = await response.json();
-
-        if (!response.ok) {
-          throw new Error(data.detail || data.error || "Status check failed");
-        }
-
-        setVideoAnalysisProgress((prev) =>
-          data.status === "processing" ? Math.min(prev + 10, 90) : 100,
-        );
-        setProcessingQueue((prev) =>
-          prev.map((item) =>
-            item.id === currentJobId || item.id === activeQueueItemId
-              ? {
-                  ...item,
-                  id: currentJobId,
-                  status:
-                    data.status === "processing"
-                      ? "analyzing"
-                      : data.status === "failed"
-                        ? "failed"
-                        : "completed",
-                  progress:
-                    data.status === "processing"
-                      ? Math.min(item.progress + 10, 90)
-                      : 100,
-                  processingStage:
-                    data.status === "processing"
-                      ? "video_analysis"
-                      : "analysis_complete",
-                  completedTime:
-                    data.status === "processing"
-                      ? item.completedTime
-                      : new Date().toISOString(),
-                  estimatedCompletion:
-                    data.status === "processing"
-                      ? item.estimatedCompletion
-                      : null,
-                }
-              : item,
-          ),
-        );
-
-        if (data.status !== "processing") {
-          clearInterval(interval);
-          setCurrentJobId(null);
-          setIsVideoAnalyzing(false);
-          setVideoAnalysisComplete(
-            data.status === "done" || data.status === "partial",
-          );
-          if (data.error) {
-            setVideoAnalysisError(data.error);
-          }
-          if (data.results?.crowd) {
-            navigate(`/crowd-monitor?jobId=${encodeURIComponent(data.job_id)}`);
-          }
-        }
-      } catch (error) {
-        console.error("Polling error:", error);
-        clearInterval(interval);
-        setIsVideoAnalyzing(false);
-        setVideoAnalysisError(
-          error instanceof Error ? error.message : "Polling failed",
-        );
-      }
-    }, 4000);
-
-    return () => clearInterval(interval);
-  }, [activeQueueItemId, currentJobId, navigate]);
 
   // View analysis results for a queue item
-  const handleViewAnalysis = (item: any) => {
-    setSelectedAnalysisItem(item);
+  const handleViewAnalysis = (item: ProcessingQueueItem) => {
+    setSelectedAnalysisId(item.id);
     setViewModalOpen(true);
   };
 
-  // Download analysis report for a queue item
-  const handleDownloadFromQueue = async (
-    item: any,
-    format: "pdf" | "json" | "txt" = "pdf",
-  ) => {
+  /** Downloads the job's real results and summary figures as JSON. */
+  const handleDownloadFromQueue = async (item: ProcessingQueueItem) => {
+    if (!item.jobId) return;
     try {
-      // Generate analysis data for this specific item
-      const analysisId = item.id;
-      const backendData = {
-        analysisId,
-        timestamp: item.completedTime || item.uploadTime,
-        videoFile: {
-          name: item.name,
-          duration: item.duration,
-          size: item.size,
-          resolution: "1920x1080",
-          framerate: "30fps",
-        },
-        analysisType: item.analysisType,
-        focusAreas: [], // Queue items don't have focus areas stored
-        processingTime: Math.floor(Math.random() * 300 + 120),
-        results: {
-          playerPerformance: [
-            {
-              playerId: "p001",
-              name: "Marcus Bontempelli",
-              team: "Western Bulldogs",
-              position: "Midfielder",
-              statistics: {
-                speed: { max: 32.4, average: 24.8, unit: "km/h" },
-                distance: { total: 12.8, sprints: 2.3, unit: "km" },
-                touches: { total: 28, effective: 24, efficiency: 85.7 },
-                goals: 2,
-                assists: 3,
-                tackles: 6,
-                marks: 8,
-                disposals: 31,
-                timeOnGround: 87.5,
-              },
-            },
-            {
-              playerId: "p002",
-              name: "Patrick Cripps",
-              team: "Carlton",
-              position: "Midfielder",
-              statistics: {
-                speed: { max: 29.8, average: 22.1, unit: "km/h" },
-                distance: { total: 13.2, sprints: 1.8, unit: "km" },
-                touches: { total: 35, effective: 31, efficiency: 88.6 },
-                goals: 1,
-                assists: 5,
-                tackles: 9,
-                marks: 6,
-                disposals: 34,
-                timeOnGround: 92.3,
-              },
-            },
-          ],
-          crowdAnalysis: {
-            totalAttendance: 47832,
-            capacity: 50000,
-            utilizationRate: 95.7,
-            sections: [
-              {
-                sectionId: "north_stand",
-                name: "Northern Stand",
-                attendance: 14250,
-                capacity: 15000,
-                density: 95.0,
-                noiseLevel: { peak: 95.2, average: 78.4, unit: "dB" },
-              },
-              {
-                sectionId: "south_stand",
-                name: "Southern Stand",
-                attendance: 11680,
-                capacity: 12000,
-                density: 97.3,
-                noiseLevel: { peak: 92.8, average: 76.9, unit: "dB" },
-              },
-            ],
-          },
-          highlights: [
-            {
-              timestamp: "00:03:45",
-              duration: 15,
-              type: "goal",
-              description: "Opening goal with crowd eruption",
-              players: ["Marcus Bontempelli"],
-              confidence: 0.94,
-            },
-          ],
-          metadata: {
-            confidence: 0.923,
-            processingVersion: "2.1.3",
-            qualityScore: 8.7,
-          },
-        },
-      };
-
-      if (format === "json") {
-        // Download raw JSON data
-        const jsonContent = JSON.stringify(backendData, null, 2);
-        const blob = new Blob([jsonContent], { type: "application/json" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `${item.name.replace(/\.[^/.]+$/, "")}_Analysis.json`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      } else if (format === "pdf") {
-        // Generate PDF from backend data
-        const htmlContent = convertBackendDataToHTML(backendData);
-        generateDashboardPDF(
-          htmlContent,
-          `${item.name.replace(/\.[^/.]+$/, "")}_Analysis`,
-        );
-      } else {
-        // Generate TXT from backend data
-        const textContent = convertBackendDataToText(backendData);
-        downloadText(
-          textContent,
-          `${item.name.replace(/\.[^/.]+$/, "")}_Analysis`,
-        );
-      }
+      const { job, analytics } = await loadJobResults(item.jobId);
+      downloadJSON(
+        { job, analytics },
+        `${item.name.replace(/\.[^/.]+$/, "")}_Analysis`,
+      );
     } catch (error) {
-      console.error("Error downloading analysis:", error);
-      alert("Failed to download analysis. Please try again.");
+      updateItem(item.id, (i) => ({
+        ...i,
+        pollError: `Download failed: ${getFriendlyThrownMessage(error)}`,
+      }));
     }
   };
 
@@ -348,16 +312,19 @@ export function useVideoAnalysis() {
       return;
     }
 
+    const localId = `pq_${Date.now()}`;
     try {
       setVideoAnalysisError(null);
       setVideoAnalysisComplete(false);
       setIsVideoUploading(true);
       setIsVideoAnalyzing(false);
       setVideoUploadProgress(10);
+      setVideoAnalysisProgress(0);
 
       // Create queue item immediately when upload starts
-      const newQueueItem = {
-        id: `pq_${Date.now()}`,
+      const newQueueItem: ProcessingQueueItem = {
+        id: localId,
+        jobId: null,
         name: selectedVideoFile.name,
         analysisType:
           selectedAnalysisType === "highlights"
@@ -369,81 +336,57 @@ export function useVideoAnalysis() {
                 : selectedAnalysisType === "performance"
                   ? "Performance Analysis"
                   : "Crowd Analysis",
-        status: "uploading" as const,
+        status: "uploading",
         progress: 0,
         duration: "--", // real duration not known until processed
         size: `${(selectedVideoFile.size / (1024 * 1024)).toFixed(1)} MB`,
         uploadTime: new Date().toISOString(),
         completedTime: null,
         estimatedCompletion: null,
-        priority: "medium" as const,
+        priority: "medium",
         userId: "current_user",
         processingStage: "file_upload",
         errorCount: 0,
         retryCount: 0,
-        isUIControlled: true, // Flag to indicate this item is controlled by UI flow
+        componentStatus: {},
+        errors: null,
+        failureReason: null,
+        pollError: null,
+        isRetrying: false,
       };
 
       // Add to processing queue immediately
       setProcessingQueue((prev) => [newQueueItem, ...prev]);
-      setActiveQueueItemId(newQueueItem.id);
 
-      const formData = new FormData();
-      formData.append("file", selectedVideoFile);
+      const { job_id } = await backendApi.uploadVideo(selectedVideoFile);
 
-      const response = await fetch(`${BACKEND_URL}/upload`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-        body: formData,
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.detail || "Upload failed");
-      }
-
-      setCurrentJobId(data.job_id);
+      currentJobRef.current = job_id;
       setIsVideoUploading(false);
       setIsVideoAnalyzing(true);
       setVideoUploadProgress(100);
-      setVideoAnalysisProgress(15);
 
-      setProcessingQueue((prev) =>
-        prev.map((item) =>
-          item.id === newQueueItem.id
-            ? {
-                ...item,
-                id: data.job_id,
-                status: "analyzing",
-                progress: 15,
-                processingStage: "video_analysis",
-              }
-            : item,
-        ),
-      );
+      updateItem(localId, (item) => ({
+        ...item,
+        id: job_id,
+        jobId: job_id,
+        status: "analyzing",
+        processingStage: "video_analysis",
+      }));
+      void watchJob(job_id);
     } catch (error) {
+      const message = getFriendlyThrownMessage(error);
       setIsVideoUploading(false);
       setIsVideoAnalyzing(false);
-      setVideoAnalysisError(
-        error instanceof Error ? error.message : "Upload failed",
-      );
+      setVideoAnalysisError(message);
 
-      // Mark the queue item as failed if there was an error
-      setProcessingQueue((prev) =>
-        prev.map((item) =>
-          item.id === activeQueueItemId ||
-          (item.name === selectedVideoFile?.name && item.status === "uploading")
-            ? {
-                ...item,
-                status: "failed",
-                processingStage: "upload_error",
-                errorCount: 1,
-              }
-            : item,
-        ),
-      );
+      // The upload never became a job, so there's nothing to retry on the backend.
+      updateItem(localId, (item) => ({
+        ...item,
+        status: "failed",
+        processingStage: "upload_error",
+        errorCount: 1,
+        failureReason: `Upload failed: ${message}`,
+      }));
     }
   };
 
@@ -730,12 +673,15 @@ Export ID: ${Date.now()}-${Math.random().toString(36).substr(2, 9)}
     handleDownloadVideoClips,
     processingQueue,
     retryProcessing,
+    recheckStatus,
     removeFromQueue,
     handleViewAnalysis,
     handleDownloadFromQueue,
     viewModalOpen,
     setViewModalOpen,
-    selectedAnalysisItem,
+    /** Read from the queue so it stays current while a retry runs. */
+    selectedAnalysisItem:
+      processingQueue.find((item) => item.id === selectedAnalysisId) ?? null,
   };
 }
 
