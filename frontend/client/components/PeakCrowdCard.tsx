@@ -3,7 +3,6 @@ import { useSearchParams } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Users, Clock } from "lucide-react";
-import { BACKEND_URL } from "@/lib/config";
 import { getAccessToken, isDemoToken } from "@/lib/auth";
 import { backendApi, isApiError } from "@/lib/backendApi";
 
@@ -162,57 +161,59 @@ export default function PeakCrowdCard() {
     setStatus("loading");
     setData(null);
 
-    const controller = new AbortController();
 
-    const url = `${BACKEND_URL}/jobs/${encodeURIComponent(selectedJobId)}`;
+    let cancelled = false;
 
+    backendApi
+    .getJob(selectedJobId)
+    .then((job) => {
+      if (cancelled) return;
 
-    fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: controller.signal,
+      const crowd = job.results?.crowd;
+
+      const count =
+        crowd?.peak_crowd_frame?.person_count ??
+        crowd?.summary?.peak_person_count ??
+        null;
+
+      if (count === null) {
+        setStatus("empty");
+        return;
+      }
+
+      setData({
+        peakCount: count,
+        timestamp: crowd?.peak_crowd_frame?.timestamp ?? null,
+        frameId: crowd?.peak_crowd_frame?.frame_id ?? null,
+        crowdState: crowd?.summary?.crowd_state ?? null,
+        riskZone: crowd?.summary?.highest_risk_zone ?? null,
+        jobId: job.job_id ?? null,
+      });
+
+      setStatus("ready");
     })
-      .then((res) => {
-        if (res.status === 404) {
-          setStatus("empty");
-          return null;
-        }
-        if (res.status === 401 || res.status === 403) {
-          setStatus("signed-out");
-          return null;
-        }
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((json) => {
-        if (!json) return;
+    .catch((err: unknown) => {
+      if (cancelled) return;
 
-        // /jobs/{id} nests the crowd result under results; /api/crowd/latest
-        // returns it under crowd.
-        const crowd = json.results?.crowd;
-        const summary = crowd?.summary ?? {};
-        const peak = crowd?.peak_crowd_frame ?? {};
-        const count = peak.person_count ?? summary.peak_person_count ?? null;
-
-        if (count === null || count === undefined) {
+      if (isApiError(err)) {
+        if (err.status === 404) {
           setStatus("empty");
           return;
         }
 
-        setData({
-          peakCount: count,
-          timestamp: peak.timestamp ?? null,
-          frameId: peak.frame_id ?? null,
-          crowdState: summary.crowd_state ?? null,
-          riskZone: summary.highest_risk_zone ?? null,
-          jobId: json.job_id ?? null,
-        });
-        setStatus("ready");
-      })
-      .catch((err) => {
-        if (err?.name !== "AbortError") setStatus("error");
-      });
+        if (err.status === 401 || err.status === 403) {
+          setStatus("signed-out");
+          return;
+        }
+      }
 
-    return () => controller.abort();
+      setStatus("error");
+    });
+
+  return () => {
+    cancelled = true;
+  };
+
   }, [jobId, pastJobs, jobListStatus]);
 
   const handlePick = (value: string) => {

@@ -15,22 +15,27 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import PeakCrowdCard from "@/components/PeakCrowdCard";
 
-const { listJobsMock } = vi.hoisted(() => ({
+const { listJobsMock, getJobMock } = vi.hoisted(() => ({
   listJobsMock: vi.fn(),
+  getJobMock: vi.fn(),
 }));
+
 
 vi.mock("@/lib/auth", () => ({
   getAccessToken: () => "test-token",
   isDemoToken: () => false,
 }));
 
+
 vi.mock("@/lib/backendApi", () => ({
   backendApi: {
     listJobs: listJobsMock,
+    getJob: getJobMock,
   },
   isApiError: (error: unknown) =>
     error instanceof Error && "status" in error,
 }));
+
 
 function mockJobsResponse(jobs: unknown[]) {
   listJobsMock.mockResolvedValue({
@@ -41,16 +46,23 @@ function mockJobsResponse(jobs: unknown[]) {
   });
 }
 
-function renderCard() {
+
+function renderCard(jobId?: string) {
+  const path = jobId
+    ? `/crowd-monitor?jobId=${jobId}`
+    : "/crowd-monitor";
+
   return render(
-    <MemoryRouter initialEntries={["/crowd-monitor"]}>
+    <MemoryRouter initialEntries={[path]}>
       <PeakCrowdCard />
     </MemoryRouter>
   );
 }
 
+
 beforeEach(() => {
   listJobsMock.mockReset();
+  getJobMock.mockReset();
 });
 
 afterEach(() => {
@@ -125,4 +137,123 @@ describe("PeakCrowdCard job states", () => {
       )
     ).toBeInTheDocument();
   });
+
+  it("displays peak crowd data from a completed job", async () => {
+    const jobId = "11111111-1111-4111-8111-111111111111";
+
+    // Simulate a completed analysis in the job list.
+    mockJobsResponse([
+      {
+        job_id: jobId,
+        status: "done",
+        created_at: "2026-12-13T00:00:00Z",
+      },
+    ]);
+
+    // Simulate the backend job detail response.
+    getJobMock.mockResolvedValue({
+      job_id: jobId,
+      status: "done",
+      results: {
+        crowd: {
+          summary: {
+            peak_person_count: 125,
+            crowd_state: "stable",
+            highest_risk_zone: "Zone A",
+          },
+          peak_crowd_frame: {
+            person_count: 125,
+            timestamp: 84,
+            frame_id: 10,
+          },
+        },
+      },
+    });
+
+    renderCard();
+
+    // Check that the correct job was requested.
+    expect(await screen.findByText("125")).toBeInTheDocument();
+
+    expect(getJobMock).toHaveBeenCalledWith(jobId);
+
+    expect(
+      screen.getByText(/stable/i)
+    ).toBeInTheDocument();
+  });
+
+  it("shows an error when loading job details fails", async () => {
+    const jobId = "11111111-1111-4111-8111-111111111111";
+
+    mockJobsResponse([
+      {
+        job_id: jobId,
+        status: "done",
+        created_at: "2026-12-13T00:00:00Z",
+      },
+    ]);
+
+    getJobMock.mockRejectedValue(
+      Object.assign(new Error("Internal Server Error"), {
+        status: 500,
+      })
+    );
+
+    renderCard();
+
+    expect(
+      await screen.findByText(
+        /Could not load peak crowd data/i
+      )
+    ).toBeInTheDocument();
+
+    expect(getJobMock).toHaveBeenCalledWith(jobId);
+  });
+
+  it("shows empty state when job details return HTTP 404", async () => {
+    const jobId = "11111111-1111-4111-8111-111111111111";
+
+    mockJobsResponse([]);
+
+    getJobMock.mockRejectedValue(
+      Object.assign(new Error("Job not found"), {
+        status: 404,
+      })
+    );
+
+    renderCard(jobId);
+
+    expect(
+      await screen.findByText(
+        /No crowd results found for this video/i
+      )
+    ).toBeInTheDocument();
+
+    expect(getJobMock).toHaveBeenCalledWith(jobId);
+  });
+
+  it("shows sign-in message when job details return HTTP 401", async () => {
+    const jobId = "11111111-1111-4111-8111-111111111111";
+
+    mockJobsResponse([]);
+
+    getJobMock.mockRejectedValue(
+      Object.assign(new Error("Unauthorized"), {
+        status: 401,
+      })
+    );
+
+    renderCard(jobId);
+
+    expect(
+      await screen.findByText(
+        /Session expired or signed out/i
+      )
+    ).toBeInTheDocument();
+
+    expect(getJobMock).toHaveBeenCalledWith(jobId);
+  });
+
+
+
 });
