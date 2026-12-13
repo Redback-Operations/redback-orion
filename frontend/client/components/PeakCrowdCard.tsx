@@ -100,12 +100,22 @@ export default function PeakCrowdCard() {
       return;
     }
 
+
+    const selectedJobId = jobId || pastJobs[0]?.job_id;
+
+    if (!selectedJobId) {
+      setData(null);
+      setStatus("empty");
+      return;
+    }
+
     setStatus("loading");
+    setData(null);
 
     const controller = new AbortController();
-    const url = jobId
-      ? `${BACKEND_URL}/jobs/${encodeURIComponent(jobId)}`
-      : `${BACKEND_URL}/api/crowd/latest`;
+
+    const url = `${BACKEND_URL}/jobs/${encodeURIComponent(selectedJobId)}`;
+
 
     fetch(url, {
       headers: { Authorization: `Bearer ${token}` },
@@ -128,7 +138,7 @@ export default function PeakCrowdCard() {
 
         // /jobs/{id} nests the crowd result under results; /api/crowd/latest
         // returns it under crowd.
-        const crowd = jobId ? json.results?.crowd : json.crowd;
+        const crowd = json.results?.crowd;
         const summary = crowd?.summary ?? {};
         const peak = crowd?.peak_crowd_frame ?? {};
         const count = peak.person_count ?? summary.peak_person_count ?? null;
@@ -153,7 +163,7 @@ export default function PeakCrowdCard() {
       });
 
     return () => controller.abort();
-  }, [jobId]);
+  }, [jobId, pastJobs]);
 
   const handlePick = (value: string) => {
     const next = new URLSearchParams(searchParams);

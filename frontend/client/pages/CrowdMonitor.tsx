@@ -20,6 +20,7 @@ import {
 import MobileNavigation from "@/components/MobileNavigation";
 import LiveClock from "@/components/LiveClock";
 import PeakCrowdCard from "@/components/PeakCrowdCard";
+import CrowdApiPreview from "@/components/CrowdApiPreview";
 import {
   Users,
   TrendingUp,
@@ -564,9 +565,12 @@ export default function CrowdMonitor() {
               </CardContent>
             </Card>
           </div>
-
           {/* Peak Crowd (from latest analysed video) */}
           <PeakCrowdCard />
+
+          {/* Crowd API Integration Preview */}
+          <CrowdApiPreview />
+
 
           {/* Controls */}
           <div className="flex flex-col sm:flex-row gap-4">
