@@ -1,15 +1,17 @@
 
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { fetchCrowdAnalysis } from "@/lib/crowd-api";
-import type { CrowdResponse } from "@/lib/crowd-types";
+import { backendApi, isApiError } from "@/lib/backendApi";
+import type { CrowdResponse } from "@shared/api";
 
 type LoadStatus =
   | "no-job"
   | "loading"
+  | "processing"
   | "ready"
   | "empty"
   | "error";
+
 
 export default function CrowdApiPreview() {
   const [searchParams] = useSearchParams();
@@ -19,44 +21,62 @@ export default function CrowdApiPreview() {
   const [data, setData] = useState<CrowdResponse | null>(null);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    if (!jobId) {
-      setStatus("no-job");
-      setData(null);
-      return;
-    }
 
-    const controller = new AbortController();
-
-    setStatus("loading");
+useEffect(() => {
+  if (!jobId) {
+    setStatus("no-job");
     setData(null);
     setError("");
+    return;
+  }
 
-    fetchCrowdAnalysis(jobId, controller.signal)
-      .then((result) => {
-        if (controller.signal.aborted) return;
+  let cancelled = false;
 
-        if (!result?.crowd) {
+  setStatus("loading");
+  setData(null);
+  setError("");
+
+  backendApi
+    .getCrowd(jobId)
+    .then((result) => {
+      if (cancelled) return;
+
+      if (!result?.crowd) {
+        setStatus("empty");
+        return;
+      }
+
+      setData(result);
+      setStatus("ready");
+    })
+    .catch((err: unknown) => {
+      if (cancelled) return;
+
+      if (isApiError(err)) {
+        if (err.status === 404) {
           setStatus("empty");
           return;
         }
 
-        setData(result);
-        setStatus("ready");
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return;
+        if (err.status === 409) {
+          setStatus("processing");
+          return;
+        }
+      }
 
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Unable to load crowd analysis.",
-        );
-        setStatus("error");
-      });
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to load crowd analysis."
+      );
+      setStatus("error");
+    });
 
-    return () => controller.abort();
-  }, [jobId]);
+  return () => {
+    cancelled = true;
+  };
+}, [jobId]);
+
 
   const summary = data?.crowd?.summary;
 
@@ -78,6 +98,12 @@ export default function CrowdApiPreview() {
 
       {status === "loading" && (
         <p className="mt-2">Loading crowd analysis...</p>
+      )}
+      {status === "processing" && (
+        <p className="mt-2 text-sm text-amber-700">
+          This analysis job is still processing.
+          Crowd results are not available yet.
+        </p>
       )}
 
       {status === "empty" && (
