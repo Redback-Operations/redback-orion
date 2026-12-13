@@ -11,15 +11,18 @@ import {
   Video,
   Settings,
   LogOut,
+  LineChart,
 } from "lucide-react";
 import MobileNavigation from "@/components/MobileNavigation";
 import { getCurrentUser, logout } from "@/lib/auth";
 import { useDashboardPlayers } from "@/hooks/useDashboardPlayers";
 import { useVideoAnalysis } from "@/hooks/useVideoAnalysis";
+import { useDashboardAnalytics } from "@/hooks/useDashboardAnalytics";
 import PlayerPerformanceTab from "@/components/dashboard/PlayerPerformanceTab";
 import LiveMatchTab from "@/components/dashboard/LiveMatchTab";
 import CrowdMonitorTab from "@/components/dashboard/CrowdMonitorTab";
 import ReportsTab from "@/components/dashboard/ReportsTab";
+import AnalyticsTab from "@/components/dashboard/AnalyticsTab";
 import VideoAnalysisTab from "@/components/dashboard/VideoAnalysisTab";
 import AnalysisResultsDialog from "@/components/dashboard/AnalysisResultsDialog";
 import BackToTopButton from "@/components/dashboard/BackToTopButton";
@@ -37,6 +40,8 @@ export default function AFLDashboard() {
   const [userEmail, setUserEmail] = useState("");
   const playersState = useDashboardPlayers();
   const video = useVideoAnalysis();
+  const analyticsState = useDashboardAnalytics();
+  const [activeTab, setActiveTab] = useState("video");
 
   // Load current user info for the welcome message.
   // Access control itself is handled by ProtectedRoute in App.tsx,
@@ -106,8 +111,10 @@ export default function AFLDashboard() {
         </header>
 
         <div className="container mx-auto px-4 py-6">
-          <Tabs defaultValue="video" className="space-y-6">
-            <TabsList className="grid w-full grid-cols-5">
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+            <TabsList
+              className={`grid w-full ${ENABLE_LIVE_FEATURES ? "grid-cols-6" : "grid-cols-5"}`}
+            >
               <TabsTrigger
                 value="performance"
                 className="flex items-center gap-2"
@@ -124,6 +131,10 @@ export default function AFLDashboard() {
               <TabsTrigger value="crowd" className="flex items-center gap-2">
                 <Users className="w-4 h-4" />
                 Crowd Monitor
+              </TabsTrigger>
+              <TabsTrigger value="analytics" className="flex items-center gap-2">
+                <LineChart className="w-4 h-4" />
+                Analytics
               </TabsTrigger>
               <TabsTrigger value="reports" className="flex items-center gap-2">
                 <Download className="w-4 h-4" />
@@ -147,6 +158,13 @@ export default function AFLDashboard() {
 
             <TabsContent value="crowd" className="space-y-6">
               <CrowdMonitorTab />
+            </TabsContent>
+
+            <TabsContent value="analytics" className="space-y-6">
+              <AnalyticsTab
+                analyticsState={analyticsState}
+                onUploadClick={() => setActiveTab("video")}
+              />
             </TabsContent>
 
             <TabsContent value="reports" className="space-y-6">

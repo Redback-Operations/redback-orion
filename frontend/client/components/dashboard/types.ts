@@ -1,15 +1,9 @@
+import type {
+  ComponentStatus,
+  JobComponent,
+  JobErrors,
+} from "@shared/api";
 import type { Stat } from "@/lib/players";
-
-export type BackendStatusResponse = {
-  job_id: string;
-  status: string;
-  results?: {
-    player?: any;
-    crowd?: any;
-  };
-  error?: string;
-  detail?: string;
-};
 
 export type DashboardPlayer = {
   id: number;
@@ -34,10 +28,25 @@ export type QueueItemStatus =
   | "processing"
   | "analyzing"
   | "completed"
+  /** One of player tracking / crowd monitoring failed; the other has results. */
+  | "partial"
   | "failed";
 
 export type ProcessingQueueItem = {
+  /** The backend job id once the upload has been accepted, else a local id. */
   id: string;
+  /** Set once the upload has been accepted. Null for uploads that failed. */
+  jobId: string | null;
+  /** Each service's status, from GET /status. */
+  componentStatus: Partial<Record<JobComponent, ComponentStatus>>;
+  /** Each service's error message, from GET /jobs/{id} once the job has finished. */
+  errors: JobErrors | null;
+  /** Why the whole job failed, or why the upload failed. */
+  failureReason: string | null;
+  /** Set when the status couldn't be checked; the job may still be running. */
+  pollError: string | null;
+  /** True while a retry request is in flight. */
+  isRetrying: boolean;
   name: string;
   analysisType: string;
   status: QueueItemStatus;
@@ -52,5 +61,4 @@ export type ProcessingQueueItem = {
   processingStage: string;
   errorCount: number;
   retryCount: number;
-  isUIControlled?: boolean;
 };
