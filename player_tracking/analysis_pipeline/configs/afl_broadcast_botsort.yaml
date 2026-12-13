@@ -1,0 +1,17 @@
+# BoT-SORT settings for wide-angle AFL broadcast footage.
+# Tested on Essendon vs Hawthorn and St Kilda vs North Melbourne.
+# Run with --conf 0.1.
+
+tracker_type: botsort
+track_high_thresh: 0.4
+track_low_thresh: 0.1
+new_track_thresh: 0.5
+track_buffer: 125
+match_thresh: 0.95
+fuse_score: true
+
+gmc_method: sparseOptFlow
+proximity_thresh: 0.5
+appearance_thresh: 0.8
+with_reid: false
+model: auto
