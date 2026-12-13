@@ -1,5 +1,12 @@
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   cleanup,
   render,
@@ -8,22 +15,30 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import PeakCrowdCard from "@/components/PeakCrowdCard";
 
-// Mock authentication so these tests do not need
-// a real backend login.
+const { listJobsMock } = vi.hoisted(() => ({
+  listJobsMock: vi.fn(),
+}));
+
 vi.mock("@/lib/auth", () => ({
   getAccessToken: () => "test-token",
   isDemoToken: () => false,
 }));
 
-function mockJobsResponse(jobs: unknown[]) {
-  const fetchMock = vi.fn().mockResolvedValue({
-    ok: true,
-    status: 200,
-    json: async () => ({ jobs }),
-  });
+vi.mock("@/lib/backendApi", () => ({
+  backendApi: {
+    listJobs: listJobsMock,
+  },
+  isApiError: (error: unknown) =>
+    error instanceof Error && "status" in error,
+}));
 
-  vi.stubGlobal("fetch", fetchMock);
-  return fetchMock;
+function mockJobsResponse(jobs: unknown[]) {
+  listJobsMock.mockResolvedValue({
+    total: jobs.length,
+    page: 1,
+    limit: 20,
+    jobs,
+  });
 }
 
 function renderCard() {
@@ -34,13 +49,16 @@ function renderCard() {
   );
 }
 
+beforeEach(() => {
+  listJobsMock.mockReset();
+});
+
 afterEach(() => {
   cleanup();
-  vi.unstubAllGlobals();
 });
 
 describe("PeakCrowdCard job states", () => {
-  it("shows failed analysis message when all jobs failed", async () => {
+  it("shows a failed message when all jobs failed", async () => {
     mockJobsResponse([
       {
         job_id: "11111111-1111-4111-8111-111111111111",
@@ -64,7 +82,7 @@ describe("PeakCrowdCard job states", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows the default empty message when no jobs exist", async () => {
+  it("shows the default message when no jobs exist", async () => {
     mockJobsResponse([]);
 
     renderCard();
@@ -72,6 +90,38 @@ describe("PeakCrowdCard job states", () => {
     expect(
       await screen.findByText(
         /No crowd analysis yet. Upload a video to see the peak/i
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("shows an error if loading the job list fails", async () => {
+    listJobsMock.mockRejectedValue(
+      Object.assign(new Error("Server error"), {
+        status: 500,
+      })
+    );
+
+    renderCard();
+
+    expect(
+      await screen.findByText(
+        /Could not load peak crowd data/i
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("shows a sign-in message for HTTP 401", async () => {
+    listJobsMock.mockRejectedValue(
+      Object.assign(new Error("Unauthorized"), {
+        status: 401,
+      })
+    );
+
+    renderCard();
+
+    expect(
+      await screen.findByText(
+        /Session expired or signed out/i
       )
     ).toBeInTheDocument();
   });

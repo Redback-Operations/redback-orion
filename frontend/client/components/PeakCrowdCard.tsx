@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Users, Clock } from "lucide-react";
 import { BACKEND_URL } from "@/lib/config";
 import { getAccessToken, isDemoToken } from "@/lib/auth";
+import { backendApi, isApiError } from "@/lib/backendApi";
 
 interface PeakCrowdData {
   peakCount: number | null;
@@ -62,43 +63,63 @@ export default function PeakCrowdCard() {
   const [data, setData] = useState<PeakCrowdData | null>(null);
   const [pastJobs, setPastJobs] = useState<PastJob[]>([]);
   const [hasFailedJobs, setHasFailedJobs] = useState(false);
+  const [jobListStatus, setJobListStatus] = useState<
+    "loading" | "ready" | "error" | "signed-out"
+  >("loading");
 
   // Past completed analyses for the picker
+
+  // Load past analysis jobs using the shared backend API client.
   useEffect(() => {
     const token = getAccessToken();
-    if (!token || isDemoToken(token)) return;
 
-    const controller = new AbortController();
+    if (!token || isDemoToken(token)) {
+      setJobListStatus("ready");
+      return;
+    }
 
-    fetch(`${BACKEND_URL}/jobs?limit=20`, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: controller.signal,
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        const allJobs: PastJob[] = Array.isArray(json?.jobs)
-          ? json.jobs
-          : [];
+    let cancelled = false;
 
-        // Track failed analysis jobs separately.
+    setJobListStatus("loading");
+
+    backendApi
+      .listJobs({ limit: 20 })
+      .then((response) => {
+        if (cancelled) return;
+
+        const allJobs = response.jobs ?? [];
+
         setHasFailedJobs(
           allJobs.some((job) => job.status === "failed")
         );
 
-        // Only completed or partial jobs can be selected
-        // for displaying crowd analysis results.
         const availableJobs = allJobs.filter(
-          (job) => job.status === "done" || job.status === "partial"
+          (job) =>
+            job.status === "done" ||
+            job.status === "partial"
         );
 
         setPastJobs(availableJobs);
+        setJobListStatus("ready");
       })
-      .catch(() => {
-        // The picker is optional - the card still works without it
+      .catch((err: unknown) => {
+        if (cancelled) return;
+
+        if (
+          isApiError(err) &&
+          (err.status === 401 || err.status === 403)
+        ) {
+          setJobListStatus("signed-out");
+        } else {
+          setJobListStatus("error");
+        }
       });
 
-    return () => controller.abort();
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
 
   // Peak crowd for the chosen (or latest) analysis
   useEffect(() => {
@@ -110,6 +131,22 @@ export default function PeakCrowdCard() {
     // The built-in demo login uses a placeholder token the backend rejects.
     if (isDemoToken(token)) {
       setStatus("demo");
+      return;
+    }
+
+    // Wait until the job list has finished loading.
+    if (!jobId && jobListStatus === "loading") {
+      setStatus("loading");
+      return;
+    }
+
+    if (!jobId && jobListStatus === "signed-out") {
+      setStatus("signed-out");
+      return;
+    }
+
+    if (!jobId && jobListStatus === "error") {
+      setStatus("error");
       return;
     }
 
@@ -176,7 +213,7 @@ export default function PeakCrowdCard() {
       });
 
     return () => controller.abort();
-  }, [jobId, pastJobs]);
+  }, [jobId, pastJobs, jobListStatus]);
 
   const handlePick = (value: string) => {
     const next = new URLSearchParams(searchParams);
