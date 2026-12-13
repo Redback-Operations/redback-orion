@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { downloadText } from "@/lib/download";
 import { BACKEND_URL } from "@/lib/config";
+import { getAccessToken, isDemoToken } from "@/lib/auth";
 import type {
   BackendStatusResponse,
   ProcessingQueueItem,
@@ -12,11 +13,6 @@ import {
   generateDashboardInsights,
   generateDashboardPDF,
 } from "@/components/dashboard/reportUtils";
-
-const getAccessToken = () =>
-  localStorage.getItem("accessToken") ||
-  localStorage.getItem("access_token") ||
-  localStorage.getItem("authToken");
 
 /**
  * Upload, backend polling, processing queue and export logic for the Video Analysis tab.
@@ -149,6 +145,7 @@ export function useVideoAnalysis() {
         }
       } catch (error) {
         console.error("Polling error:", error);
+        clearInterval(interval);
         setIsVideoAnalyzing(false);
         setVideoAnalysisError(
           error instanceof Error ? error.message : "Polling failed",
@@ -297,133 +294,6 @@ export function useVideoAnalysis() {
     }
   };
 
-  // Simulate realistic processing queue progress
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setProcessingQueue((prev) =>
-        prev.map((item) => {
-          // Only update items that are actively processing AND not controlled by UI
-          if (
-            (item.status === "analyzing" ||
-              item.status === "processing" ||
-              item.status === "uploading") &&
-            !item.isUIControlled // Exclude items controlled by UI upload flow
-          ) {
-            // Variable progress based on file size and complexity
-            const sizeMultiplier = parseFloat(item.size) > 1000 ? 0.5 : 1; // Slower for large files
-            const complexityMultiplier =
-              item.analysisType === "Full Match Analysis"
-                ? 0.3
-                : item.analysisType === "Tactical Analysis"
-                  ? 0.6
-                  : 1;
-            const progressIncrement =
-              Math.random() * 3 * sizeMultiplier * complexityMultiplier + 0.5;
-            const newProgress = Math.min(
-              100,
-              item.progress + progressIncrement,
-            );
-
-            // Simulate stage transitions
-            let newStage = item.processingStage;
-            let newStatus:
-              | "uploading"
-              | "queued"
-              | "processing"
-              | "analyzing"
-              | "completed"
-              | "failed" = item.status;
-
-            if (item.status === "uploading" && newProgress >= 100) {
-              newStatus = "queued";
-              newStage = "queue_waiting";
-              return {
-                ...item,
-                status: newStatus,
-                progress: 0,
-                processingStage: newStage,
-              };
-            }
-
-            if ((item.status as string) === "queued" && Math.random() > 0.7) {
-              newStatus = "processing";
-              newStage = "preprocessing";
-              return {
-                ...item,
-                status: newStatus,
-                progress: 5,
-                processingStage: newStage,
-              };
-            }
-
-            if (
-              item.status === "processing" &&
-              item.progress > 30 &&
-              Math.random() > 0.8
-            ) {
-              newStatus = "analyzing";
-              newStage = "video_analysis";
-            }
-
-            if (newProgress >= 100) {
-              newStatus = "completed" as const;
-              newStage = "analysis_complete";
-              return {
-                ...item,
-                status: newStatus,
-                progress: 100,
-                processingStage: newStage,
-                completedTime: new Date().toISOString(),
-                estimatedCompletion: null,
-              };
-            }
-
-            // Realistic failure scenarios based on file characteristics
-            const failureChance =
-              parseFloat(item.size) > 2000
-                ? 0.005 // Higher chance for very large files
-                : item.analysisType === "Tactical Analysis"
-                  ? 0.003 // Complex analysis more prone to failure
-                  : item.retryCount > 0
-                    ? 0.001 // Lower chance if already retried
-                    : 0.002; // Base failure chance
-
-            if (
-              Math.random() < failureChance &&
-              item.errorCount < 2 &&
-              item.progress > 10
-            ) {
-              const errorReasons = [
-                "insufficient_memory",
-                "corrupted_segment",
-                "processing_timeout",
-                "unsupported_codec",
-                "server_overload",
-              ];
-              return {
-                ...item,
-                status: "failed",
-                processingStage:
-                  errorReasons[Math.floor(Math.random() * errorReasons.length)],
-                errorCount: item.errorCount + 1,
-              };
-            }
-
-            return {
-              ...item,
-              progress: newProgress,
-              status: newStatus,
-              processingStage: newStage,
-            };
-          }
-          return item;
-        }),
-      );
-    }, 2000); // Update every 2 seconds
-
-    return () => clearInterval(interval);
-  }, []);
-
   // Video upload handlers
   const handleVideoFileSelect = (
     event: React.ChangeEvent<HTMLInputElement>,
@@ -472,7 +342,7 @@ export function useVideoAnalysis() {
     }
 
     const token = getAccessToken();
-    if (!token) {
+    if (!token || isDemoToken(token)) {
       setVideoAnalysisError("Please sign in before uploading");
       navigate("/login");
       return;
@@ -501,22 +371,12 @@ export function useVideoAnalysis() {
                   : "Crowd Analysis",
         status: "uploading" as const,
         progress: 0,
-        duration: `${Math.floor(Math.random() * 60 + 30)}:${Math.floor(
-          Math.random() * 60,
-        )
-          .toString()
-          .padStart(2, "0")}`,
+        duration: "--", // real duration not known until processed
         size: `${(selectedVideoFile.size / (1024 * 1024)).toFixed(1)} MB`,
         uploadTime: new Date().toISOString(),
         completedTime: null,
-        estimatedCompletion: new Date(
-          Date.now() + Math.random() * 600000 + 300000,
-        ).toISOString(), // 5-15 minutes
-        priority: (selectedFocusAreas.length > 2
-          ? "high"
-          : Math.random() > 0.5
-            ? "medium"
-            : "low") as "low" | "medium" | "high",
+        estimatedCompletion: null,
+        priority: "medium" as const,
         userId: "current_user",
         processingStage: "file_upload",
         errorCount: 0,

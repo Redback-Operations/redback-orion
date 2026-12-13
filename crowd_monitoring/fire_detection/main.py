@@ -19,15 +19,23 @@ one fixed camera in one zone). If that changes we'll need to pull
 them from a lookup table instead.
 
 Uses HSV color thresholding to find red/orange/yellow blobs - no
-model to load, runs fast, but prone to false positives (stage
-lighting, orange signage, skin tones). Smoke detection is a rough
-gray/low-saturation heuristic and isn't reliable; a trained model
-would do much better here.
+model to load, runs fast. On its own it is prone to false positives
+(stage lighting, orange signage, club scarves, skin tones), so
+FireDetector adds a temporal layer on top: a region only counts as
+fire once it shows up in N of the last M frames AND it moves/flickers
+(frame differencing + area variation). Static orange objects are
+rejected. Smoke is a rough gray/low-saturation heuristic, only
+reported next to confirmed fire.
+
+process_frame() is the old stateless single-frame check (kept for
+backward compatibility and as the baseline in evaluate.py).
+FireDetector / process_video() are the temporal versions.
 """
 
 import os
 import json
 import sys
+from collections import deque
 
 import cv2
 import numpy as np
@@ -52,14 +60,43 @@ SEVERITY_HIGH_CONF = 0.8
 # confidence reported when nothing is detected
 NO_DETECTION_CONFIDENCE = 0.03
 
+# --- temporal filter (FireDetector) ---
+TEMPORAL_N = 3                  # region must be seen in N ...
+TEMPORAL_M = 5                  # ... of the last M frames
+MATCH_IOU = 0.15                # min IoU to treat a blob as the same region
+MOTION_PIXEL_DELTA = 25         # gray level change that counts as "moved"
+MIN_MOTION_RATIO = 0.04         # mean fraction of changed pixels in the box
+MIN_AREA_CV = 0.08              # OR: std/mean of blob area over the window
+MAX_REGIONS = 5                 # cap on regions reported per frame
 
-def _detect_fire_blobs(frame_bgr):
+
+def load_exclusion_mask(mask_path, frame_shape):
+    """
+    Loads a per-camera mask image (white = scan, black = ignore, e.g.
+    roof, signage, floodlights) and resizes it to the frame size.
+    Returns a uint8 0/255 array, or None if no path is given.
+    """
+    if not mask_path:
+        return None
+    img = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        print(f"[fire_detector_color] WARNING: couldn't read mask: {mask_path}, ignoring")
+        return None
+    h, w = frame_shape[:2]
+    img = cv2.resize(img, (w, h), interpolation=cv2.INTER_NEAREST)
+    return np.where(img > 127, 255, 0).astype(np.uint8)
+
+
+def _detect_fire_blobs(frame_bgr, scan_mask=None):
     """
     Returns a list of (x, y, w, h, area) boxes for fire-colored
-    regions in the frame, sorted largest-first.
+    regions in the frame, sorted largest-first. scan_mask (optional,
+    255 = scan) excludes ignored areas.
     """
     hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, np.array(FIRE_LOWER_HSV), np.array(FIRE_UPPER_HSV))
+    if scan_mask is not None:
+        mask = cv2.bitwise_and(mask, scan_mask)
 
     kernel = np.ones((5, 5), np.uint8)
     mask = cv2.erode(mask, kernel, iterations=1)
@@ -78,14 +115,28 @@ def _detect_fire_blobs(frame_bgr):
     return boxes
 
 
-def _detect_smoke(frame_bgr):
+def _detect_smoke(frame_bgr, scan_mask=None, near_boxes=None):
     """
     Rough smoke check - looks for large low-saturation gray/white
     blobs. Not a reliable smoke detector; a real version would need
     optical flow or a trained model.
+
+    If near_boxes (list of (x, y, w, h)) is given, only blobs
+    overlapping the area around/above a fire box count - smoke far
+    from any fire is ignored.
     """
     hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, np.array(SMOKE_LOWER_HSV), np.array(SMOKE_UPPER_HSV))
+    if scan_mask is not None:
+        mask = cv2.bitwise_and(mask, scan_mask)
+    if near_boxes:
+        zone = np.zeros_like(mask)
+        fh, fw = mask.shape[:2]
+        for (x, y, w, h) in near_boxes:
+            x0, x1 = max(0, x - w // 2), min(fw, x + w + w // 2)
+            y0, y1 = max(0, y - 2 * h), min(fh, y + h)
+            zone[y0:y1, x0:x1] = 255
+        mask = cv2.bitwise_and(mask, zone)
 
     kernel = np.ones((7, 7), np.uint8)
     mask = cv2.dilate(mask, kernel, iterations=1)
@@ -163,14 +214,200 @@ def process_frame(frame_bgr, frame_id, timestamp, camera_id, zone_id):
     }
 
 
-def process_video(frame_metadata, camera_id, zone_id):
+def _iou(a, b):
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    ix = max(0, min(ax + aw, bx + bw) - max(ax, bx))
+    iy = max(0, min(ay + ah, by + bh) - max(ay, by))
+    inter = ix * iy
+    union = aw * ah + bw * bh - inter
+    return inter / union if union else 0.0
+
+
+class _Track:
+    """One candidate fire region followed across frames."""
+
+    def __init__(self, box, area):
+        self.box = box
+        self.hits = deque([True], maxlen=TEMPORAL_M)
+        self.areas = deque([area], maxlen=TEMPORAL_M)
+        self.motion = deque(maxlen=TEMPORAL_M)
+        self.matched_now = True
+        self.misses = 0
+
+    def update(self, box, area, motion):
+        self.box = box
+        self.hits.append(True)
+        self.areas.append(area)
+        self.motion.append(motion)
+        self.matched_now = True
+        self.misses = 0
+
+    def miss(self):
+        self.hits.append(False)
+        self.matched_now = False
+        self.misses += 1
+
+    def hit_count(self):
+        return sum(self.hits)
+
+    def mean_motion(self):
+        return float(np.mean(self.motion)) if self.motion else 0.0
+
+    def area_cv(self):
+        a = np.array(self.areas, dtype=float)
+        return float(a.std() / a.mean()) if len(a) > 1 and a.mean() else 0.0
+
+    def confirmed(self):
+        if self.hit_count() < TEMPORAL_N:
+            return False
+        # static lookalikes (signs, scarves, banners) neither move nor
+        # change size from frame to frame
+        return self.mean_motion() >= MIN_MOTION_RATIO or self.area_cv() >= MIN_AREA_CV
+
+
+class FireDetector:
+    """
+    Stateful per-camera fire detector. Feed frames in order with
+    process(). Use one instance per camera/video; call reset() (or
+    make a new one) when the video changes.
+
+    Latency note: a region needs TEMPORAL_N sightings before it is
+    reported, so the first few frames of a real fire are not flagged.
+    """
+
+    def __init__(self, scan_mask=None):
+        self.scan_mask = scan_mask
+        self.reset()
+
+    def reset(self):
+        self.tracks = []
+        self.prev_gray = None
+        self.prev_shape = None
+
+    def _motion_ratio(self, gray, box):
+        if self.prev_gray is None:
+            return 0.0
+        x, y, w, h = box
+        cur = gray[y:y + h, x:x + w]
+        prev = self.prev_gray[y:y + h, x:x + w]
+        if cur.size == 0:
+            return 0.0
+        diff = cv2.absdiff(cur, prev)
+        return float((diff > MOTION_PIXEL_DELTA).mean())
+
+    def process(self, frame_bgr, frame_id, timestamp, camera_id, zone_id):
+        if self.prev_shape != frame_bgr.shape:
+            self.reset()
+            self.prev_shape = frame_bgr.shape
+            if self.scan_mask is not None and self.scan_mask.shape != frame_bgr.shape[:2]:
+                self.scan_mask = cv2.resize(
+                    self.scan_mask, (frame_bgr.shape[1], frame_bgr.shape[0]),
+                    interpolation=cv2.INTER_NEAREST)
+
+        frame_area = frame_bgr.shape[0] * frame_bgr.shape[1]
+        gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+        blobs = _detect_fire_blobs(frame_bgr, self.scan_mask)
+
+        # match blobs to existing tracks (greedy, best IoU first)
+        for t in self.tracks:
+            t.matched_now = False
+        unmatched = list(blobs)
+        pairs = []
+        for t in self.tracks:
+            for b in blobs:
+                iou = _iou(t.box, b[:4])
+                if iou >= MATCH_IOU:
+                    pairs.append((iou, t, b))
+        pairs.sort(key=lambda p: p[0], reverse=True)
+        used_blobs = set()
+        for iou, t, b in pairs:
+            if t.matched_now or id(b) in used_blobs:
+                continue
+            t.update(b[:4], b[4], self._motion_ratio(gray, b[:4]))
+            used_blobs.add(id(b))
+        unmatched = [b for b in blobs if id(b) not in used_blobs]
+
+        for t in self.tracks:
+            if not t.matched_now:
+                t.miss()
+        for b in unmatched:
+            self.tracks.append(_Track(b[:4], b[4]))
+        # drop tracks that have been absent for a whole window
+        self.tracks = [t for t in self.tracks if t.misses < TEMPORAL_M]
+        self.prev_gray = gray
+
+        confirmed = [t for t in self.tracks if t.matched_now and t.confirmed()]
+        confirmed.sort(key=lambda t: t.box[2] * t.box[3], reverse=True)
+        confirmed = confirmed[:MAX_REGIONS]
+
+        base = {
+            "frame_id": frame_id,
+            "timestamp": timestamp,
+            "camera_id": camera_id,
+            "zone_id": zone_id,
+        }
+        if not confirmed:
+            return {**base, "fire_detected": False, "smoke_detected": False,
+                    "confidence": NO_DETECTION_CONFIDENCE, "severity": "NONE",
+                    "regions": []}
+
+        regions = []
+        for t in confirmed:
+            x, y, w, h = t.box
+            regions.append({
+                "x": int(x), "y": int(y), "width": int(w), "height": int(h),
+                "confidence": self._confidence(t, frame_area),
+            })
+        top = max(regions, key=lambda r: r["confidence"])
+        smoke = _detect_smoke(frame_bgr, self.scan_mask,
+                              [t.box for t in confirmed])
+        return {
+            **base,
+            "fire_detected": True,
+            "smoke_detected": smoke,
+            "confidence": top["confidence"],
+            "severity": _severity_from_confidence(top["confidence"]),
+            # largest region, kept so existing consumers keep working
+            "bounding_box": {k: top[k] for k in ("x", "y", "width", "height")},
+            "regions": regions,
+        }
+
+    @staticmethod
+    def _confidence(track, frame_area):
+        """
+        Heuristic score mixing size, how consistently the region has
+        been seen, and how much it moves/flickers. Still not a
+        calibrated probability - tune against evaluate.py output.
+        """
+        x, y, w, h = track.box
+        size = min((w * h) / frame_area * 20, 1.0)
+        persistence = track.hit_count() / TEMPORAL_M
+        flicker = min(max(track.mean_motion() / (MIN_MOTION_RATIO * 5),
+                          track.area_cv() / (MIN_AREA_CV * 5)), 1.0)
+        score = 0.15 + 0.3 * size + 0.3 * persistence + 0.25 * flicker
+        return round(min(score, 0.97), 2)
+
+
+def process_video(frame_metadata, camera_id, zone_id, mask_path=None, temporal=True):
     """
     Main entry point. Takes Video Processing output (already parsed
     into a dict) and returns the Fire Detection output dict, ready
     for Data Aggregation.
+
+    mask_path: optional exclusion mask image (white = scan, black =
+    ignore). temporal=False falls back to the old stateless check.
     """
     video_id = frame_metadata["video_id"]
     detections = []
+    detector = None
+    if temporal:
+        scan_mask = None
+        if mask_path:
+            h, w = frame_metadata.get("frame_height"), frame_metadata.get("frame_width")
+            if h and w:
+                scan_mask = load_exclusion_mask(mask_path, (h, w))
+        detector = FireDetector(scan_mask)
 
     for frame_info in frame_metadata["frames"]:
         frame_path = frame_info["frame_path"]
@@ -184,13 +421,12 @@ def process_video(frame_metadata, camera_id, zone_id):
             print(f"[fire_detector_color] WARNING: couldn't read frame: {frame_path}, skipping")
             continue
 
-        detection = process_frame(
-            frame_bgr,
-            frame_id=frame_info["frame_id"],
-            timestamp=frame_info["timestamp"],
-            camera_id=camera_id,
-            zone_id=zone_id,
-        )
+        args = dict(frame_id=frame_info["frame_id"], timestamp=frame_info["timestamp"],
+                    camera_id=camera_id, zone_id=zone_id)
+        if detector is not None:
+            detection = detector.process(frame_bgr, **args)
+        else:
+            detection = process_frame(frame_bgr, **args)
         detections.append(detection)
 
     return {

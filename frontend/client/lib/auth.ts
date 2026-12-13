@@ -9,12 +9,29 @@ export interface AuthUser {
   created_at: string;
 }
 
+const REFRESH_TOKEN_KEY = "refreshToken";
+
 export function saveAuthSession(authResponse: {
   access_token: string;
-  user: AuthUser;
+  refresh_token?: string;
+  user?: AuthUser | null;
 }) {
   localStorage.setItem("accessToken", authResponse.access_token);
-  localStorage.setItem("user", JSON.stringify(authResponse.user));
+  if (authResponse.refresh_token) {
+    localStorage.setItem(REFRESH_TOKEN_KEY, authResponse.refresh_token);
+  }
+  if (authResponse.user) {
+    localStorage.setItem("user", JSON.stringify(authResponse.user));
+  }
+}
+
+/** The stored refresh token, or null if the backend didn't send one. */
+export function getRefreshToken(): string | null {
+  try {
+    return localStorage.getItem(REFRESH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
 }
 
 export function getCurrentUser(): AuthUser | null {
@@ -37,6 +54,11 @@ export function isAdmin(): boolean {
 
 export function clearAuthSession() {
   localStorage.removeItem("accessToken");
+  // Older code stored the token under these keys too; clear them so a stale
+  // token can't be picked up by getAccessToken() after logging out.
+  localStorage.removeItem("access_token");
+  localStorage.removeItem("authToken");
+  localStorage.removeItem(REFRESH_TOKEN_KEY);
   localStorage.removeItem("user");
 }
 

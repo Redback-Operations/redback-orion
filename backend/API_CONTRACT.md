@@ -1,5 +1,5 @@
 # Project Orion — API Contract
-**Version:** 1.3.0  
+**Version:** 1.3.1  
 **Date:** 2026-05-13  
 **Backend Lead:** Tomin Jose  
 **Base URL:** `http://localhost:8000`  
@@ -711,34 +711,63 @@ const url = `http://localhost:8000/jobs/${jobId}/heatmap`;
 The result APIs use `job_id` so the frontend can retrieve results for a specific uploaded video.
 
 All endpoints in this section require authentication.
+Every `200` response includes `job_id` (UUID strong), `status`, `created_at`, and `updated_at` (ISO 8601 date-time strings).
+All 4 endpoints return `404` with `{"detail":"Job not found"}` when the job does noit exist or is outside the caller's access.
 
 ---
 
 #### `GET /api/analysis/{job_id}`
 
 Returns the detailed Player Tracking and Crowd Monitoring results for a specific job.
+Returns `200` for `done` and `partial` jobs with at least 1 non empty player or crowd result. The `player`, `crowd`, and 
+`error` keys are always present and can be `null`. Player component payloads and the detailed crowd objects are service-defined.
 
-The job must have a status of `done` or `partial`.
+All 4 result endpoint analysis, analytics, crowd, and player-tracking apply checks in this order:
+1. Missing jobs or jobs not accessible to the current user returns `404` with
+`{"detail": "Job not found"}`.
+2. Jobs with status netiher `done` nor `partial` return `409` with
+`{"detail": "Analysis is not complete"}`, even if intermediate jobs exist.
+3. Available results return `200`; unavailable results return an endpoint specific `404`.
+
+`409` response codes include failed jobs. Use `GET /status/{job_id}` to distinguish from processing and failure - that is
+recieving a `409` does not indicate that polling should continue.
+
+For this endpoint, if both playter and cvrowd results are missing or empty, returns `404` with
+`{"detail": "Analysis is not available for this job"}`.
+A job with only 1 component available will still return `200`.
 
 **Response `200`:**
 ```json
 {
   "job_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-  "status": "done",
+  "status": "partial",
   "created_at": "2026-09-20T10:00:00Z",
   "updated_at": "2026-09-20T10:05:00Z",
-  "player": {},
-  "crowd": {},
-  "error": null
+  "player": {
+    "tracking": {
+      "status": "success",
+      "video_info": {"fps": 24, "total_frames": 168},
+      "video_url": "http://localhost:8080/outputs/example/tracking.mp4"
+    },
+    "movement": null,
+    "jersey_color": null,
+    "formation": null
+  },
+  "crowd": null,
+  "error": "Crowd processing failed"
 }
 ```
 **Error responses:**
 ```json
-// 404
+// 404 - missing/inaccessible job
 {
   "detail": "Job not found"
 }
-// 409
+// 404 - done or partial job with neither player or crowd results
+{
+  "detail": "Analysis is not available for this job"
+}
+// 409 
 {
   "detail": "Analysis is not complete"
 }
@@ -748,40 +777,95 @@ The job must have a status of `done` or `partial`.
 
 #### `GET /api/analytics/{job_id}`
 
-Returns summarised analytics for a specific processing job.
+Returns `200` for an accessible job with at least 1 non empty player or crowd result. The `player`, `crowd`, and `error` keys are always present.
+Unavailable components are `null`.
 
-The response contains summary information generated from the stored Player Tracking and Crowd Monitoring results.
+Uses the shared job access and status checks described above. Jobs with status neither `done` or `partial` return `409` with 
+`{"detail": "Analysis is not complete"}`
 
-Player Tracking analytics can include information such as:
+If both player and crowd results are missing or empty, returns `404` with
+`{"detail": "Analysis is not available for this job"}`
 
-- Video information
-- Frames with tracking
-- Unique player IDs
-- Total player detections
-- Average players per frame
-- Peak players in a frame
-- Average confidence
-- Team detection counts
-- Formation information
-- Tackle information
+`unique_track_ids` counts distinct tracking IDs accross the returned frames. `total_player_detections` count all detections so the same track can
+count once per frame. `average_detection_confidence` is `null` so no numeric confidence values are available. Video metadata, formation, and tackle event records and `movement.exported_tracks` are service defined.
 
-Crowd analytics can include crowd summary information, peak person count, crowd state, density information and risk information when available.
-
+**Response `200`**
+``` json
+{
+  "job_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "status": "done",
+  "created_at": "2026-09-20T10:00:00Z",
+  "updated_at": "2026-09-20T10:05:00Z",
+  "player": {
+    "video": {"fps": 24, "total_frames": 168},
+    "tracking": {
+      "frames_with_tracking": 2,
+      "unique_track_ids": 3,
+      "total_player_detections": 5,
+      "average_players_per_frame": 2.5,
+      "peak_players_in_frame": 3,
+      "average_detection_confidence": 0.85,
+      "team_detection_counts": {"CAR": 5}
+    },
+    "formation": {"count": 0, "data": []},
+    "tackles": {"count":0, "data": []},
+    "movement": {
+      "metric_mode": null,
+      "calibration_available": null,
+      "exported_tracks": null
+      }
+  },
+  "crowd": {
+    "total_frames_processed": 65,
+    "peak_person_count": 11,
+    "crowd_state": "increasing_density",
+    "highest_density_zone": "B2",
+    "highest_risk_zone": "B2",
+    "peak_crowd_frame": {"frame_id": 49, "timestamp": 8.0, "person_count": 11},
+    "density_extremes": {
+        "highest_density_zone": {
+        "zone_id": "B2",
+        "person_count": 227,
+        "density": 1.0,
+        "risk_level": "critical",
+        "flagged": true
+      },
+      "lowest_density_zone": null
+    }
+  },
+  "error": "Crowd processing failed"
+}
+```
 ---
 
 #### `GET /api/player-tracking/{job_id}`
 
-Returns the formatted Player Tracking result associated with a specific processing job.
+Returns the stored tracking object under `player` alongside the shared job fields. See `results.player.tracking` in the `GET /jobs/{job_id}` example for
+sample video metadata and frame detection. The tracking object is service defined.
 
-The `job_id` ensures that the Player Tracking result belongs to the selected uploaded video.
+Route returns `200` for an accessible `done` or `partial` job with a non empty `tracking` object inside its player result. Other player results are 
+not sufficient.
 
+Uses the shared job access and status checks described above. Jobs whose status is neither `done` nor `partial` return `409` with
+`{"detail": "Analysis is not complete"}` before tracking availability is checked.
+If the player result or its tracking object is absent or empty, it returns `404` with 
+`{"detail":"Player tracking result is not available for this job"}`
+
+A non empty tracking object containing `"tracking_results": []` is valid:
+zero detections don't make the result unavailable.
 ---
 
 #### `GET /api/crowd/{job_id}`
 
-Returns the Crowd Monitoring result associated with a specific processing job.
+Returns `200` for a `done` or `partial` job with crowd result. The response includes the shared job fields and a `crowd` object with nullable 
+`video_id`, `summary`, `peak_crowd_frame`, `anomaly_visual`, `heatmap`, `time_series_chart`, and `density_extremes` fields.
+See `results.crowd` in the `GET /jobs/{job_id}` example for the object structure and sample artifact URLs.
 
-The response contains the Crowd Monitoring information stored for the requested job.
+Uses the shared job access and status checks described above. Jobs whose status is neither: `done` nor `partial` return `409` with 
+`{"detail": "Analysis is not complete"}` before crowd availability is checked.
+
+A `done` or `partial` job with a missing or empty crowd result return `404` with 
+`{"detail": "Crowd analysis is not available for this job"}`
 
 ---
 
@@ -809,27 +893,17 @@ POST /upload
       |
       +------> GET /status/{job_id}
       |
-      +------> GET /analysis/{job_id}
+      +------> GET /api/analysis/{job_id}
       |
-      +------> GET /analytics/{job_id}
+      +------> GET /api/analytics/{job_id}
       |
-      +------> GET /player-tracking/{job_id}
+      +------> GET /api/player-tracking/{job_id}
       |
-      +------> GET /crowd/{job_id}
+      +------> GET /api/crowd/{job_id}
 ```
 
 
 ## CORS
-
-All three services are configured to accept requests from `http://localhost:3000`. No proxy configuration needed.
-
-| Service | Port | CORS origin |
-|---------|------|-------------|
-| Backend Gateway | 8000 | `http://localhost:3000` |
-| Player Service | 8080 | `*` (all origins) |
-| Crowd Service | 8002 | `http://localhost:3000` |
-
-Allowed methods and headers: all. Credentials: yes.
 
 ---
 
@@ -883,13 +957,13 @@ Error Handling
 
 ## Notes
 
-- Both `results.player` and `results.crowd` schemas are **confirmed** and fully integrated — see `GET /jobs/{job_id}` above for the complete structure.
-- All image and video paths in results are **full URLs** — use them directly in `<img src="...">` or `<video src="...">`. No additional transformation needed.
-- `GET /jobs/{job_id}/heatmap` still exists as a gateway proxy for the heatmap image, but using `results.crowd.heatmap.image_path` directly is equally valid.
+- `GET /jobs/{job_id}/heatmap` still exists as a gateway proxy for the heatmap image.
 - Swagger UI at `http://localhost:8000/docs` is live and can be used to test all endpoints directly.
 - All `job_id` and `user_id` values are **UUIDs** (string format: `"3fa85f64-5717-4562-b3fc-2c963f66afa6"`).
 - Refresh tokens are **single use** — each call to `/auth/refresh` revokes the old token and issues a new pair.
 - Start all services with `start_all.ps1` from the project root.
+- See `GET /jobs/{job_id}` for sample job results and Section 6 for the typed analysis response envelopes. RAW ML payloads can include service-defined fields.
+- Artifact URL formatting depends on the endpoint. `/api/player-tracking/{job_id}` returns stored tracking values as-is, so an artifact parth there may be relative.
 
 ---
 
@@ -897,7 +971,8 @@ Error Handling
 
 | Version | Date | Changes |
 |---------|------|---------|
-| 2.0.0 | 2026-11-20 | Append /api/ prefix to relevant HTTP paths GET (/analysis/{job_id}, /analytics{job_id}, /player-tracking/{job_id}, /crowd/{job_id}) POST (/players, /crowd)
+| UNRELEASED| - | Added response models for the analysis, analytics, and player-tracking endpoints. Standarised job access, status, and result availability across all four result endpoints. Added shared OpenAPI error schemas and examples, endpoint availability descriptions, and aligned the analytics field name to unique_track_ids.|
+| 1.3.1 | 2026-11-27 | Append /api/ prefix to relevant HTTP paths GET (/analysis/{job_id}, /analytics/{job_id}, /player-tracking/{job_id}, /crowd/{job_id}) POST (/players, /crowd) |
 | 1.3.0 | 2026-05-13 | Player service fully integrated. All result paths now returned as full URLs (no client-side transformation needed). Added `jersey_color`, `formation`, `tackle` to player results. Fixed retry response to return `processing`. Added 409 error to retry. Updated CORS table (all 3 services). Removed stale "do not use paths directly" note. |
 | 1.2.0 | 2026-04-27 | Added confirmed crowd response schema. Added `GET /jobs/{job_id}/heatmap` proxy endpoint. Added split mock flags (`USE_MOCK_PLAYER` / `USE_MOCK_CROWD`). Crowd service integrated and tested end-to-end. |
 | 1.1.0 | 2026-04-13 | Added refresh token flow — `POST /auth/refresh`, `POST /auth/logout`. Updated `/auth/register` and `/auth/login` responses to include `refresh_token`. Updated auth checklist. |

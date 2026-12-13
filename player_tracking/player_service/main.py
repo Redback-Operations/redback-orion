@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 import config
-from routes import tracking, path_trajectory, jersey_color, tackle, formation
+from routes import tracking, path_trajectory, jersey_color, tackle, formation, analyse
 
 
 @asynccontextmanager
@@ -43,20 +43,15 @@ app.include_router(path_trajectory.router, tags=["Path Trajectory"])
 app.include_router(jersey_color.router,    tags=["Jersey Colour"])
 app.include_router(tackle.router,          tags=["Tackle Detection"])
 app.include_router(formation.router,       tags=["Formation Analysis"])
+app.include_router(analyse.router,         tags=["Analyse (all stages)"])
 
 
-@app.get("/outputs/{job_id}/{filename}")
-async def download_nested(job_id: str, filename: str):
-    file_path = config.OUTPUTS_DIR / job_id / filename
-    if not file_path.exists():
-        raise HTTPException(status_code=404, detail="File not found")
-    return FileResponse(str(file_path))
-
-
-@app.get("/outputs/{filename}")
-async def download_flat(filename: str):
-    file_path = config.OUTPUTS_DIR / filename
-    if not file_path.exists():
+@app.get("/outputs/{path:path}")
+async def download(path: str):
+    # Any depth, since /analyse writes into subfolders (teams/, movement/, heatmaps/).
+    outputs = config.OUTPUTS_DIR.resolve()
+    file_path = (outputs / path).resolve()
+    if not file_path.is_relative_to(outputs) or not file_path.is_file():
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(str(file_path))
 
@@ -72,7 +67,9 @@ def root():
             "POST /path_trajectory",
             "POST /jersey_color",
             "POST /tackle",
-            "POST /formation"
+            "POST /formation",
+            "POST /analyse",
+            "GET /analyse/{job_id}",
         ]
     }
 

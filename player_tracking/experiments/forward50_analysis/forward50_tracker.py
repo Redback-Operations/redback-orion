@@ -12,6 +12,7 @@ import cv2
 from ultralytics import YOLO
 
 from geometry import assign_zone, contains, ground_point, scale_polygon
+from zone_summary import write_zone_summary
 
 ZONE_COLOURS = {
     "left_pocket": (45, 90, 220),
@@ -182,6 +183,8 @@ def run(video_path: Path, output_dir: Path, config_path: Path) -> None:
         writer.release()
         player_file.close()
         occupancy_file.close()
+        
+    write_zone_summary(output_dir / "player_positions.csv", output_dir / "zone_summary.csv")
 
     summary = {
         "video": str(video_path),

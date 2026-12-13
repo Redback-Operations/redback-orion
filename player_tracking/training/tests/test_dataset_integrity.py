@@ -74,7 +74,10 @@ class DatasetIntegrityTests(unittest.TestCase):
             with patch.object(sys, "argv", ["train.py", "--data", str(config), "--fine-tune"]), \
                     patch("ultralytics.YOLO", return_value=model) as factory:
                 train.main()
-            self.assertTrue(factory.call_args.args[0].endswith("models/player_ref_best.pt"))
+            self.assertEqual(
+                Path(factory.call_args.args[0]).parts[-2:],
+                ("models", "player_ref_best.pt"),
+            )
             self.assertEqual(model.train.call_args.kwargs["optimizer"], "AdamW")
             self.assertEqual(model.train.call_args.kwargs["lr0"], 0.0001)
             self.assertEqual(model.train.call_args.kwargs["patience"], 20)

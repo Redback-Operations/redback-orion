@@ -4,7 +4,11 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Callable
 
-from .core import TrackRow
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Any
+    TrackRow = Any
 
 
 def extract_track_crops(
