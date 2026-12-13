@@ -61,6 +61,7 @@ export default function PeakCrowdCard() {
   const [status, setStatus] = useState<Status>("loading");
   const [data, setData] = useState<PeakCrowdData | null>(null);
   const [pastJobs, setPastJobs] = useState<PastJob[]>([]);
+  const [hasFailedJobs, setHasFailedJobs] = useState(false);
 
   // Past completed analyses for the picker
   useEffect(() => {
@@ -75,10 +76,22 @@ export default function PeakCrowdCard() {
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
-        const jobs: PastJob[] = (json?.jobs ?? []).filter(
-          (job: PastJob) => job.status === "done" || job.status === "partial",
+        const allJobs: PastJob[] = Array.isArray(json?.jobs)
+          ? json.jobs
+          : [];
+
+        // Track failed analysis jobs separately.
+        setHasFailedJobs(
+          allJobs.some((job) => job.status === "failed")
         );
-        setPastJobs(jobs);
+
+        // Only completed or partial jobs can be selected
+        // for displaying crowd analysis results.
+        const availableJobs = allJobs.filter(
+          (job) => job.status === "done" || job.status === "partial"
+        );
+
+        setPastJobs(availableJobs);
       })
       .catch(() => {
         // The picker is optional - the card still works without it
@@ -228,16 +241,21 @@ export default function PeakCrowdCard() {
               </>
             )}
 
+
             {status === "empty" && (
               <>
                 <p className="text-2xl font-bold text-gray-400">--</p>
+
                 <p className="text-xs text-gray-500">
                   {jobId
                     ? "No crowd results found for this video."
-                    : "No crowd analysis yet. Upload a video to see the peak."}
+                    : hasFailedJobs && pastJobs.length === 0
+                      ? "Video analysis failed. No completed crowd results are available yet."
+                      : "No crowd analysis yet. Upload a video to see the peak."}
                 </p>
               </>
             )}
+
 
             {status === "signed-out" && (
               <>
