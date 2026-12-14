@@ -711,8 +711,63 @@ const url = `http://localhost:8000/jobs/${jobId}/heatmap`;
 The result APIs use `job_id` so the frontend can retrieve results for a specific uploaded video.
 
 All endpoints in this section require authentication.
-Every `200` response includes `job_id` (UUID strong), `status`, `created_at`, and `updated_at` (ISO 8601 date-time strings).
-All 4 endpoints return `404` with `{"detail":"Job not found"}` when the job does noit exist or is outside the caller's access.
+Every `200` response includes `job_id` (UUID string), `status`, `created_at`, and `updated_at` (ISO 8601 date-time strings).
+All four endpoints return `404` with `{"detail":"Job not found"}` when the job does not exist or is outside the caller's access.
+
+#### Nested payload models
+
+`app/schemas/player_results.py` defines the shared player payload. It is used by
+`AnalysisResponse.player`, `JobResults.player` (job detail/status), and the tracking
+response. `app/schemas/analytics.py` defines the summary models. Generated field
+types and descriptions are available in `/openapi.json` and `/docs`.
+
+| Payload | Model and nested fields |
+|---|---|
+| `player.tracking` / tracking endpoint `player` | `TrackingResult`: `video_info`, `tracking_results[]`, `video_url`, optional service `status` |
+| `tracking.video_info` / analytics `player.video` | `VideoInfo`: duration in seconds, fps, total frames, resolution `[width, height]` in pixels |
+| `tracking_results[]` | `TrackingFrame`: one-based `frame_number`, timestamp in seconds, `players[]` |
+| Frame `players[]` | `PlayerDetection`: video `player_id`, service team/class labels, pixel `bbox` (`x1`, `y1`, `x2`, `y2`), pixel `center` (`x`, `y`), confidence, width and height |
+| `player.jersey_color` | `JerseyColorResult`: legacy tracking frames with cluster labels, or `/analyse` `players_by_cluster` (track ID string to colour-cluster label), video/CSV URLs |
+| `player.formation` | `FormationResult`: service status and overlay video URL; legacy `formations` are preserved as JSON values because no event-record contract exists |
+| `player.tackle` | `TackleResult`: status, optional service video ID, CSV URL and typed `events[]` |
+| `tackle.events[]` / analytics `tackles.data[]` | `TackleEvent`: event ID/type, start/end frames and seconds, duration in frames, players involved, cluster score, confidence and pixel bounding box (`x_min`, `y_min`, `x_max`, `y_max`) |
+| `player.movement` | `MovementResult`: metric mode, calibration flag, `movement_metrics`, artifact URLs and optional legacy trajectory data |
+| `movement.movement_metrics` | `MovementMetrics`: metric mode, calibration flag, integer `exported_tracks`, optional service CSV path |
+| Legacy `movement.tracks` | Map of track ID strings to `MovementTrack`, including identity/class/cluster metadata and typed frames. Frames use a zero-based index, seconds, `[x1,y1,x2,y2]` boxes and `[x,y]` points |
+| Top-level `crowd` | `CrowdResult`: existing summary, peak frame, visuals and density-zone models, alongside `player` |
+
+Optional service fields can be omitted or explicitly `null`; unavailable metrics
+must not be inferred as zero. A supplied empty array means the result contains no
+records. Analysis, analytics and player-tracking responses omit unset model
+defaults, preserving sparse stored payloads and explicit nulls. Job detail/status
+may include null defaults. The analysis/analytics `player`, `crowd` and `error`
+envelope keys are always present. Additional player-service fields are preserved.
+
+The models also describe the player service's `/analyse` additions:
+
+- `video_id` (service identifier, distinct from the backend UUID), `status`,
+  `processing_seconds`, and `errors` (stage name to error string).
+- `workload.heatmaps_url`: a folder path, not a directly viewable image or listing.
+- `players[]`: per-track `track_id`, role, colour-cluster team, first/last seen
+  seconds, distance in metres, average/maximum speed in km/h, workload score,
+  fatigue risk, and review flag. The current producer emits only null for
+  `player_uid`, `jumper_number`, `max_accel_mps2` and `zone`; those fields are
+  explicitly null-only until the service defines their populated contracts.
+
+These shapes follow player-service commit `e8ef6df`, including its
+`player_tracking/docs/backend_output.md`. The backend upload flow still calls
+the five older player endpoints; adding schemas does **not** enable `/analyse`
+submission/polling or populate its new fields. The proposed service summary block
+and `tackle_count` have not been introduced.
+
+Track IDs do not identify database players, and colour clusters are not club
+names. Distance, speed, workload and fatigue remain estimates; preserve
+`metric_mode` (`pixel_estimate` or `field_calibrated`) and `calibration_available`.
+Tackle events are unvalidated candidates, not confirmed player tackle totals.
+The proposed `/api/players` rule to return null for uncalibrated speeds belongs
+to a future player-mapping layer; raw analysis retains the service estimates.
+Match/season aggregation, player identity mapping and the stuck-job timeout are
+separate work. PlayerPerformance integration is not fully unblocked by these schemas.
 
 ---
 
@@ -720,19 +775,19 @@ All 4 endpoints return `404` with `{"detail":"Job not found"}` when the job does
 
 Returns the detailed Player Tracking and Crowd Monitoring results for a specific job.
 Returns `200` for `done` and `partial` jobs with at least 1 non empty player or crowd result. The `player`, `crowd`, and 
-`error` keys are always present and can be `null`. Player component payloads and the detailed crowd objects are service-defined.
+`error` keys are always present and can be `null`. Player and crowd payloads use the nested models above.
 
 All 4 result endpoint analysis, analytics, crowd, and player-tracking apply checks in this order:
 1. Missing jobs or jobs not accessible to the current user returns `404` with
 `{"detail": "Job not found"}`.
-2. Jobs with status netiher `done` nor `partial` return `409` with
-`{"detail": "Analysis is not complete"}`, even if intermediate jobs exist.
+2. Jobs with status neither `done` nor `partial` return `409` with
+`{"detail": "Analysis is not complete"}`, even if intermediate results exist.
 3. Available results return `200`; unavailable results return an endpoint specific `404`.
 
 `409` response codes include failed jobs. Use `GET /status/{job_id}` to distinguish from processing and failure - that is
-recieving a `409` does not indicate that polling should continue.
+receiving a `409` does not indicate that polling should continue.
 
-For this endpoint, if both playter and cvrowd results are missing or empty, returns `404` with
+For this endpoint, if both player and crowd results are missing or empty, returns `404` with
 `{"detail": "Analysis is not available for this job"}`.
 A job with only 1 component available will still return `200`.
 
@@ -786,8 +841,18 @@ Uses the shared job access and status checks described above. Jobs with status n
 If both player and crowd results are missing or empty, returns `404` with
 `{"detail": "Analysis is not available for this job"}`
 
-`unique_track_ids` counts distinct tracking IDs accross the returned frames. `total_player_detections` count all detections so the same track can
-count once per frame. `average_detection_confidence` is `null` so no numeric confidence values are available. Video metadata, formation, and tackle event records and `movement.exported_tracks` are service defined.
+`unique_track_ids` counts distinct tracking IDs across the returned frames.
+`total_player_detections` counts all detections, so the same track can count once
+per frame. `average_detection_confidence` is null when no numeric confidence
+values are available. Video metadata and tackle records are typed; exported
+tracks is an integer or null. Tackle summaries read `tackle.events`, falling back
+to the legacy `tackle.tackles` key only when `events` is absent or null. An explicit
+empty `events` array takes precedence over legacy records.
+
+The formation service currently returns an overlay, not structured events.
+Consequently `formation: {"count": 0, "data": []}` means no formation records were
+provided, not that no formation existed. Historical formation records remain
+JSON values until a service event contract is defined.
 
 **Response `200`**
 ``` json
@@ -841,7 +906,7 @@ count once per frame. `average_detection_confidence` is `null` so no numeric con
 #### `GET /api/player-tracking/{job_id}`
 
 Returns the stored tracking object under `player` alongside the shared job fields. See `results.player.tracking` in the `GET /jobs/{job_id}` example for
-sample video metadata and frame detection. The tracking object is service defined.
+sample video metadata and frame detection. The tracking object uses `TrackingResult`.
 
 Route returns `200` for an accessible `done` or `partial` job with a non empty `tracking` object inside its player result. Other player results are 
 not sufficient.
@@ -971,7 +1036,7 @@ Error Handling
 
 | Version | Date | Changes |
 |---------|------|---------|
-| UNRELEASED| - | Added response models for the analysis, analytics, and player-tracking endpoints. Standarised job access, status, and result availability across all four result endpoints. Added shared OpenAPI error schemas and examples, endpoint availability descriptions, and aligned the analytics field name to unique_track_ids.|
+| UNRELEASED | - | Added shared nested player results for analysis, analytics, player-tracking and job responses; reused crowd models; typed video, movement and tackle payloads; preserved sparse results and documented legacy formation records. Standardised endpoint availability and OpenAPI errors, and aligned the analytics field name to unique_track_ids. |
 | 1.3.1 | 2026-11-27 | Append /api/ prefix to relevant HTTP paths GET (/analysis/{job_id}, /analytics/{job_id}, /player-tracking/{job_id}, /crowd/{job_id}) POST (/players, /crowd) |
 | 1.3.0 | 2026-05-13 | Player service fully integrated. All result paths now returned as full URLs (no client-side transformation needed). Added `jersey_color`, `formation`, `tackle` to player results. Fixed retry response to return `processing`. Added 409 error to retry. Updated CORS table (all 3 services). Removed stale "do not use paths directly" note. |
 | 1.2.0 | 2026-04-27 | Added confirmed crowd response schema. Added `GET /jobs/{job_id}/heatmap` proxy endpoint. Added split mock flags (`USE_MOCK_PLAYER` / `USE_MOCK_CROWD`). Crowd service integrated and tested end-to-end. |

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 from uuid import UUID
 
 from pydantic import (
@@ -8,6 +8,8 @@ from pydantic import (
     Field,
     field_serializer
 )
+
+from app.schemas.player_results import PlayerAnalysisResults
 
 
 class UploadResponse(BaseModel):
@@ -94,7 +96,7 @@ class CrowdResult(BaseModel):
 
 
 class JobResults(BaseModel):
-    player: Optional[Any] = None
+    player: Optional[PlayerAnalysisResults] = None
     crowd: Optional[CrowdResult] = None
 
 

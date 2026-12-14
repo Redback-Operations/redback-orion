@@ -57,3 +57,7 @@ bin/
 
 # Frontend config files must be committed (overrides *.json above)
 !frontend/*.json
+
+# Local results-availability demo
+/backend/demo/run_demo.py
+/backend/demo/README.md

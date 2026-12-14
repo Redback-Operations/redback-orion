@@ -28,10 +28,21 @@ Each uploaded video creates a unique `job_id`. Player Tracking and Crowd Monitor
 
 ## Main Result APIs
 
-GET /analysis/{job_id}
-GET /analytics/{job_id}
-GET /player-tracking/{job_id}
-GET /crowd/{job_id}
+- `GET /api/analysis/{job_id}`
+- `GET /api/analytics/{job_id}`
+- `GET /api/player-tracking/{job_id}`
+- `GET /api/crowd/{job_id}`
+
+These endpoints expose nested response schemas in `/docs` and `/openapi.json`.
+Shared player models live in `app/schemas/player_results.py`; analysis summaries
+live in `app/schemas/analytics.py`. Job detail/status reuse the player models,
+and analysis reuses the existing crowd models. See section 6 of
+[API_CONTRACT.md](API_CONTRACT.md) for units, partial/missing results and examples.
+
+The schemas cover current service payloads, including optional `/analyse`
+fields, but the upload flow still uses the five older player endpoints.
+Video track IDs are not database player identities. PlayerPerformance still
+needs service integration and player mapping before it can consume those metrics.
 
 ## Running the Backend
 Install the required dependencies:
