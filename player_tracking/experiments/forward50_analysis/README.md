@@ -68,6 +68,8 @@ Then, copy the example config:
 cp experiments/forward50_analysis/config.example.json experiments/forward50_analysis/config.json
 ```
 
+If you created `config.json` before this change, set `"model"` to `models/player_ref_best.pt` in it, otherwise the old model is still used.
+
 The first tracking run may download the selected pretrained YOLO model.
 
 The default model, models/player_ref_best.pt, is not stored in the repo. Download it from
@@ -198,9 +200,9 @@ Some frames contained a gap between the real 50-metre line and the calibrated li
 - Different camera positions currently require separate manual calibrations.
 - Camera movement can make fixed zone polygons inaccurate.
 - Players can receive new tracking IDs after occlusion or leaving the frame.
-- Umpires and other people may be detected as players.
+- Umpires are filtered out by the default model (`player_ref_best.pt`), but other people, such as trainers or crowd members, may still be detected as players.
 - Labels can overlap when several players are close together.
-- Some frames contain a gap between the real 50-metre line and the callibrated zone, meaning some players that are inside the forward-50 are not correctly identified.
+- Some frames contain a gap between the real 50-metre line and the calibrated zone, meaning some players that are inside the forward-50 are not correctly identified.
 
 ## Future Improvements
 

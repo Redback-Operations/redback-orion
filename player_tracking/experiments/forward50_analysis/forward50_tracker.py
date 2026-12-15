@@ -183,7 +183,7 @@ def run(video_path: Path, output_dir: Path, config_path: Path) -> None:
         writer.release()
         player_file.close()
         occupancy_file.close()
-        
+
     write_zone_summary(output_dir / "player_positions.csv", output_dir / "zone_summary.csv")
 
     summary = {
