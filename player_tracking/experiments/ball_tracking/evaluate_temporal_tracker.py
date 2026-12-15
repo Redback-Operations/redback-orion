@@ -5,6 +5,11 @@ The input annotations are evaluation-only and must never be added to training.
 The script reads a Label Studio "YOLO with Images" ZIP, runs the detector on
 the completed images, compares detector and tracker boxes with the ground
 truth, and writes per-frame CSV and summary JSON evidence.
+
+Also compares any detector on its own: leave out --tracker-csv, pick the
+model's ball class with --ball-class (32 is "sports ball" in the standard
+YOLO models), and add --tile 640 to detect on overlapping 640-pixel tiles,
+which keeps a small ball at full resolution instead of shrinking the frame.
 """
 
 from __future__ import annotations
@@ -46,9 +51,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--tracker-csv",
         type=Path,
-        required=True,
-        help="CSV produced by track_ball_temporal.py on the source clip",
+        default=None,
+        help="CSV produced by track_ball_temporal.py on the source clip "
+        "(leave out to evaluate the detector only)",
     )
+    parser.add_argument("--ball-class", type=int, default=0,
+                        help="the model's ball class id (0 for ball-only models)")
+    parser.add_argument("--tile", type=int, default=0,
+                        help="detect on overlapping tiles of this size in pixels (0: whole frame)")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--confidence", type=float, default=0.05)
     parser.add_argument("--image-size", type=int, default=1280)
@@ -99,6 +109,43 @@ def load_tracker_rows(path: Path) -> dict[int, list[dict[str, str]]]:
     return dict(rows)
 
 
+def tile_starts(length: int, tile: int, overlap: float = 0.2) -> list[int]:
+    """Start offsets of tiles covering 0..length, overlapping so a ball on a seam is whole in one."""
+    if length <= tile:
+        return [0]
+    step = max(1, int(tile * (1 - overlap)))
+    starts = list(range(0, length - tile + 1, step))
+    if starts[-1] + tile < length:
+        starts.append(length - tile)
+    return starts
+
+
+def detect_balls(model, image, ball_class: int, confidence: float, image_size: int,
+                 tile: int = 0) -> tuple[list[list[float]], list[float]]:
+    """Ball boxes (x1, y1, x2, y2 in frame pixels) and confidences for one frame.
+
+    With tile > 0 the model runs on each overlapping tile at the tile's own size.
+    ponytail: boxes from neighbouring tiles aren't merged, so one ball can give two
+    boxes. That only inflates total_predictions; recall and empty-frame results use
+    the best box or any box, so they're unaffected. Add NMS if counts start to matter.
+    """
+    height, width = image.shape[:2]
+    crops = ([(x, y) for y in tile_starts(height, tile) for x in tile_starts(width, tile)]
+             if tile else [(0, 0)])
+    boxes, confidences = [], []
+    for x, y in crops:
+        crop = image[y:y + tile, x:x + tile] if tile else image
+        result = model.predict(crop, conf=confidence, imgsz=tile or image_size, verbose=False)[0]
+        if result.boxes is None:
+            continue
+        for box, cls, conf in zip(result.boxes.xyxy.tolist(), result.boxes.cls.tolist(),
+                                  result.boxes.conf.tolist()):
+            if int(cls) == ball_class:
+                boxes.append([box[0] + x, box[1] + y, box[2] + x, box[3] + y])
+                confidences.append(conf)
+    return boxes, confidences
+
+
 def tracker_box(row: dict[str, str]) -> list[float]:
     return [float(row[key]) for key in ("x1", "y1", "x2", "y2")]
 
@@ -138,15 +185,14 @@ def threshold_summary(
 
 def main() -> None:
     args = parse_args()
-    for path, description in (
-        (args.ground_truth, "ground-truth ZIP"),
-        (args.model, "model"),
-        (args.tracker_csv, "tracker CSV"),
-    ):
-        if not path.exists():
+    checks = [(args.ground_truth, "ground-truth ZIP"), (args.tracker_csv, "tracker CSV")]
+    if args.model.parent != Path("."):  # a bare name such as yolo11x.pt is downloaded by Ultralytics
+        checks.append((args.model, "model"))
+    for path, description in checks:
+        if path is not None and not path.exists():
             raise SystemExit(f"Missing {description}: {path}")
 
-    tracker_rows = load_tracker_rows(args.tracker_csv)
+    tracker_rows = load_tracker_rows(args.tracker_csv) if args.tracker_csv else {}
     model = YOLO(str(args.model))
     records: list[dict[str, object]] = []
 
@@ -178,18 +224,8 @@ def main() -> None:
             )
             frame = source_frame_from_name(image_name)
 
-            result = model.predict(
-                image,
-                conf=args.confidence,
-                imgsz=args.image_size,
-                verbose=False,
-            )[0]
-            detector_boxes = (
-                result.boxes.xyxy.tolist() if result.boxes is not None else []
-            )
-            detector_confidences = (
-                result.boxes.conf.tolist() if result.boxes is not None else []
-            )
+            detector_boxes, detector_confidences = detect_balls(
+                model, image, args.ball_class, args.confidence, args.image_size, args.tile)
             detector_ious = (
                 [box_iou(box, ground_truth_box) for box in detector_boxes]
                 if ground_truth_box is not None
@@ -263,7 +299,9 @@ def main() -> None:
         "inputs": {
             "ground_truth": str(args.ground_truth),
             "model": str(args.model),
-            "tracker_csv": str(args.tracker_csv),
+            "tracker_csv": str(args.tracker_csv) if args.tracker_csv else None,
+            "ball_class": args.ball_class,
+            "tile": args.tile,
             "confidence": args.confidence,
             "image_size": args.image_size,
         },
@@ -297,6 +335,8 @@ def main() -> None:
         },
         "outputs": {"per_frame_csv": str(detail_path)},
     }
+    if not args.tracker_csv:
+        del summary["temporal_tracker"]
     summary_path = args.output_dir / "tracker_evaluation_summary.json"
     summary["outputs"]["summary_json"] = str(summary_path)
     summary_path.write_text(json.dumps(summary, indent=2) + "\n")
