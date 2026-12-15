@@ -1,5 +1,54 @@
 # Ball Detection Pilot — Current Status
 
+## Ball in view % (Part 1 step 5, 15 Dec 2026)
+
+Share of frames where pretrained YOLO11m (`sports ball`, whole frame, imgsz
+1280, Mac GPU) finds a ball, at three confidence thresholds:
+
+| Clip | Frames | conf ≥ 0.05 | conf ≥ 0.25 | conf ≥ 0.5 | Run time |
+|---|---|---|---|---|---|
+| `test_clip_20s` (Essendon vs Hawthorn) | 502 | 51.6% | 39.0% | 32.9% | 21 s |
+| `baseline_essendon_hawthorn` (broadcast 10:00, 60 s) | 1,499 | 52.2% | 32.2% | 19.0% | 57 s |
+| `baseline_stkilda_northmelbourne` (broadcast 10:00, 60 s) | 1,499 | 58.2% | 32.6% | 21.9% | 58 s |
+
+These count frames with a box, not frames with the real ball. A by-eye check of
+24 boxes from the two baseline clips (8 per confidence band, 4 per clip):
+
+| Confidence band | Real ball | Wrong |
+|---|---|---|
+| 0.05 to 0.25 | 1 of 8 | yellow boots, an arm guard, wrist tape, a scoreboard logo, an object on the boundary, motion blur |
+| 0.25 to 0.5 | 4 of 8 | a light in the crowd, an umpire's yellow sleeve, a boot, an arm guard |
+| 0.5 and above | 7 of 8 | an umpire's yellow top |
+
+Weighting each band by that check, **the ball is really found in roughly a
+quarter of frames on both baseline clips** (about 26% Essendon vs Hawthorn,
+28% St Kilda vs North Melbourne). This is a rough estimate from a small
+sample. Some of the remaining frames have no ball in shot (crowd, replays,
+close-ups), so this isn't the same as recall.
+
+What it means:
+
+- For metrics, use conf ≥ 0.5: most boxes there are the real ball. Below 0.25
+  the boxes are mostly yellow objects that aren't the ball.
+- The wrong boxes (yellow boots, umpires' tops, tape, logos, crowd lights)
+  are the hard negatives to include when training our own detector (step 3).
+  Low-confidence boxes on Essendon vs Hawthorn and Brisbane vs Port Adelaide
+  are a quick way to find them.
+- St Kilda vs North Melbourne is the holdout match. Its baseline clip is only
+  used to measure here, never to train.
+
+Reproduce (clips recreated with the command in `docs/baseline.md`):
+
+```bash
+python experiments/ball_tracking/ball_in_view.py data/videos/test_clip_20s.mp4 \
+  baseline/videos/baseline_essendon_hawthorn.mp4 baseline/videos/baseline_stkilda_northmelbourne.mp4 \
+  --model yolo11m.pt --ball-class 32 --device mps --output-dir outputs/ball_in_view
+```
+
+It writes one CSV per clip (`frame, timestamp, boxes, confidence, cx, cy, w, h`
+for the best box per frame) and `summary.json`. The per-frame CSV is also the
+ball input for possession (Part 2).
+
 ## T3 harder holdout (v2, 9 Dec 2026)
 
 ### What changed
@@ -56,6 +105,7 @@ frames).
    holdout.
 3. Holdout v3: add ball-free shots (crowd, bench, replays, close-ups) so false
    positives can be measured properly.
+4. Ball in view %: done 15 Dec, see the section above.
 
 ### Reproduce
 
@@ -179,7 +229,7 @@ Each run writes `tracker_evaluation_summary.json` and a per-frame CSV.
    recall.
 3. Record ball-in-view % on `test_clip_20s` and the two baseline clips with the
    chosen detector (Part 1 step 5).
-4. Back up the holdout export and clip to the team Drive.
+4. Back up the holdout export and clip to the team Drive (dropped 15 Dec: labels are in git, clip recreated from the broadcast).
 
 ---
 

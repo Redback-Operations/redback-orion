@@ -2,9 +2,9 @@
 
 Protected evaluation set for the ball detector. **Never train on it, and never
 train on any frame from this match.** T2's holdout was lost because it only
-existed outside git, so the labels are kept here. The full export and clip go
-on the team Drive in `afl_player_tracking/ball/holdout/` (not uploaded yet as of
-9 Dec 2026).
+existed outside git, so the labels are kept here. The clip and images are not
+backed up anywhere else (Drive backup dropped, 15 Dec 2026): recreate them from
+the broadcast with the commands below.
 
 v1 (50 frames, 8 Dec) and v2 (75 frames, 9 Dec) come from the same 30 s clip and
 don't share any frames. Evaluate on both together (`v1v2_eval`, 119 frames).
@@ -58,7 +58,7 @@ are still reported.
   export (class 0 = `BALL`, normalised `cx cy w h`), with Label Studio's random
   filename prefix removed.
 - v2 label files use the same naming (frames 100 to 124, 325 to 349, 550 to 574).
-- Not in git (`data/ball_holdout/`, `data/ball_holdout_v2/`, and the team Drive once uploaded): the clip, the images,
+- Not in git (`data/ball_holdout/` and `data/ball_holdout_v2/`): the clip, the images,
   `ball_holdout_stknm_v1.zip` (Label Studio "YOLO with Images" export, SHA-256
   `1606f28d23303d77794736a6dc852fecca49c49683c30d32d79c0f54a97f309c`) and
   `ball_holdout_stknm_v1_eval.zip` (the same without frames 455 to 457, SHA-256
