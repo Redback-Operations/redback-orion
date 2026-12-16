@@ -2,13 +2,15 @@ from dotenv import load_dotenv
 
 load_dotenv(".env.example")
 
+import asyncio
 import logging
 import os
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.routes import health, test, players, crowd, auth, upload, jobs, analytics
-from app.database import engine
+from app.database import engine, SessionLocal
+from app.services.job_manager import recover_interrupted_jobs, process_retry
 from app.models import Base
 from app import config
 from contextlib import asynccontextmanager
@@ -27,6 +29,28 @@ async def lifespan(app: FastAPI):
                 await conn.run_sync(Base.metadata.create_all)
             app.state.db_initialized = True
             logger.info("Database tables created/verified")
+        
+        # Resume (or fail) jobs that were cut off by a restart.
+        app.state.recovery_tasks = []
+        try:
+            db = SessionLocal()
+            try:
+                job_ids = recover_interrupted_jobs(db)
+            finally:
+                db.close()
+
+            for job_id in job_ids:
+                # Keep a reference so the task isn't garbage-collected.
+                app.state.recovery_tasks.append(
+                    asyncio.create_task(process_retry(job_id))
+                )
+
+            if job_ids:
+                logger.info(f"Resumed {len(job_ids)} interrupted job(s)")
+        except Exception as error:
+            # Recovery must never stop the server from starting.
+            logger.error(f"Startup job recovery failed: {error}")
+            
     else:
         logger.info("TESTING=true, skipping database table creation")
 

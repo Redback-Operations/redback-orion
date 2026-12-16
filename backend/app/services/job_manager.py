@@ -1,3 +1,5 @@
+import logging
+import os
 from datetime import datetime, timedelta, timezone
 
 from app.database import SessionLocal
@@ -9,6 +11,11 @@ from app.services.crowd_client import get_crowd_data
 MAX_RETRIES = 3
 STUCK_JOB_MINUTES = 30
 
+INTERRUPTED_REASON = (
+    "Processing was interrupted by a server restart"
+)
+
+logger = logging.getLogger(__name__)
 
 def _now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
@@ -107,6 +114,15 @@ def can_retry_job(job: Job):
 
     return True
 
+# This function checks both video file and video path. 
+def video_file_exists(job: Job):
+    # A job can only be re-processed if its original video is still on disk.
+    video_path = getattr(job, "video_path", None)
+
+    if not video_path:
+        return False
+
+    return os.path.exists(video_path)
 
 def prepare_retry(job: Job):
     if not can_retry_job(job):
@@ -177,6 +193,49 @@ def mark_job_failed(
 
     job.completed_at = _now()
     job.updated_at = _now()
+
+def recover_interrupted_jobs(db):
+    """
+    Called once when the server starts.
+    - Background tasks live in memory, so any job still marked "processing" at startup was cut off by a restart or crash and will never finish on its own.
+    - Each one is either reset for another attempt (if the video is still on disk and the retry limit allows it) or marked as failed so it does not stay stuck forever.
+
+    Returns the job IDs that should be re-processed.
+    """
+    interrupted_jobs = db.query(Job).filter(
+        Job.status == "processing"
+    ).all()
+
+    to_resume = []
+
+    for job in interrupted_jobs:
+        if (
+            can_retry_job(job)
+            and video_file_exists(job)
+        ):
+            prepare_retry(job)
+            to_resume.append(str(job.job_id))
+
+            logger.info(
+                "Resuming interrupted job %s (attempt %s)",
+                job.job_id,
+                job.retry_count
+            )
+
+        else:
+            mark_job_failed(
+                job,
+                INTERRUPTED_REASON
+            )
+
+            logger.warning(
+                "Interrupted job %s could not be resumed; marked as failed",
+                job.job_id
+            )
+
+    db.commit()
+
+    return to_resume
 
 
 async def process_retry(

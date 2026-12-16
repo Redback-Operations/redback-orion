@@ -41,7 +41,8 @@ from app.services.job_manager import (
     get_processing_time,
     is_job_stuck,
     prepare_retry,
-    process_retry
+    process_retry,
+    video_file_exists
 )
 
 
@@ -497,11 +498,7 @@ async def retry_job(
             )
         )
 
-    if not getattr(
-        job,
-        "video_path",
-        None
-    ):
+    if not video_file_exists(job):
         raise HTTPException(
             status_code=409,
             detail=(
@@ -577,11 +574,7 @@ async def recover_job(
             )
         )
 
-    if not getattr(
-        job,
-        "video_path",
-        None
-    ):
+    if not video_file_exists(job):
         raise HTTPException(
             status_code=409,
             detail=(
