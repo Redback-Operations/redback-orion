@@ -247,6 +247,9 @@ def process_video(video_id: str, video_path: str):
 
             #Dynamic Frame Sampling (We take snapshot every nth frames, instead of taking snapshot of all frames based on video duration)
             if needed:
+                if frame is None or frame.size == 0:
+                    continue
+
                 #Total sampled frames(Benchmark)
                 total_sampled_frames += 1
                 #Measure blur detection time(Benchmark)
@@ -258,10 +261,11 @@ def process_video(video_id: str, video_path: str):
                 # If the camera is panning or shaking(blurry frame), check the next few frames.
                 # Crowd faces are unrecognizable in motion blur.
                 search_count = 0
+                frame_position = count
                 while not is_sharp and search_count < 8: # Slightly longer window for crowd stabilization
                     #(Benchmark)
                     recovery_start = time.perf_counter()
-                    ret, frame = cap.read()
+                    ret, candidate = cap.read()
                     #(Benchmark)
                     recovery_time = time.perf_counter() - recovery_start
                     total_decoding_time += recovery_time
@@ -273,6 +277,12 @@ def process_video(video_id: str, video_path: str):
                     count += 1
                     # Count how many recovery attempts have been made.
                     search_count += 1
+                    if candidate is None or candidate.size == 0:
+                        continue
+
+                    # Keep the last usable frame and its position if recovery fails.
+                    frame = candidate
+                    frame_position = count
                     #Measure blur detection time(Benchmark)
                     blur_start = time.perf_counter()
                     score, is_sharp = check_blur(frame, dynamic_threshold)
@@ -333,7 +343,7 @@ def process_video(video_id: str, video_path: str):
                 frames_metadata.append({
                     "frame_id": extracted_count,
                     #this will tell us at what time the frame is present in video
-                    "timestamp": round(count / fps, 2),
+                    "timestamp": round(frame_position / fps, 2),
                     "frame_path": f"{config['extracted_frames_dir']}/{fname}",
                     # Attach tile metadata to this frame.
                     # If tiling is disabled, this will simply be an empty list.
