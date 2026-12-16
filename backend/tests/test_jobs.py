@@ -37,7 +37,7 @@ def test_get_status_success(client, mock_db):
     app.dependency_overrides[get_current_user] = override_get_current_user
     fake_job = make_job(
             status="done",
-            player_result={"players": 10},
+            player_result={"tracking": {"tracking_results": []}},
             crowd_result={"crowd": 50},
             )
     mock_db.query.return_value.filter.return_value.first.return_value = fake_job # Mock DB query to return fake job
@@ -90,7 +90,7 @@ def test_get_job_success(client, mock_db):
     # Fake completed job
     fake_job = make_job(
         status="done",
-        player_result={"players": 10},
+        player_result={"tracking": {"tracking_results": []}},
         crowd_result={"crowd": 50},
     )
 
@@ -146,7 +146,7 @@ def test_retry_job_not_partial(client, mock_db):
     # Job already complete
     fake_job = make_job(
         status="done",
-        player_result={"players": 10},
+        player_result={"tracking": {"tracking_results": []}},
         crowd_result={"crowd": 50},
     )
 

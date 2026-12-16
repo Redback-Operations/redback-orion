@@ -174,7 +174,11 @@ def _player_summary(
 
     formations = (player_result.get("formation") or {}).get("formations") or []
 
-    tackles = (player_result.get("tackle") or {}).get("tackles") or []
+    tackle_results = player_result.get("tackle") or {}
+    tackles = tackle_results.get("events")
+    if tackles is None:
+        tackles = tackle_results.get("tackles")
+    tackles = tackles or []
     movement = player_result.get("movement") or {}
     movement_metrics = movement.get("movement_metrics") or {}
 
@@ -256,6 +260,7 @@ def _crowd_summary(
 
 
 @router.get("/analysis/{job_id}", response_model = AnalysisResponse,
+            response_model_exclude_unset=True,
             summary = "Get analysis results",
             description = (
                 "Requires a job with status done or partial and at least 1 " \
@@ -319,6 +324,7 @@ def get_latest_analytics(
 
 
 @router.get("/analytics/{job_id}", response_model = AnalyticsResponse,
+            response_model_exclude_unset=True,
             summary="Get analytics summaries",
             description = (
                 "Requires a job with status done or partial and at least 1 non empty player or " \
@@ -417,6 +423,7 @@ def get_crowd(
 
 
 @router.get("/player-tracking/{job_id}", response_model = PlayerTrackingResponse,
+            response_model_exclude_unset=True,
             summary="Get player tracking results",
             description = (
                 "Requires a job with status done or partial and a non-empty tracking object. " \
