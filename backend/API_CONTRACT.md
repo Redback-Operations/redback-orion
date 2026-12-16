@@ -750,9 +750,9 @@ The models also describe the player service's `/analyse` additions:
 - `workload.heatmaps_url`: a folder path, not a directly viewable image or listing.
 - `players[]`: per-track `track_id`, role, colour-cluster team, first/last seen
   seconds, distance in metres, average/maximum speed in km/h, workload score,
-  fatigue risk, and review flag. The current producer emits only null for
-  `player_uid`, `jumper_number`, `max_accel_mps2` and `zone`; those fields are
-  explicitly null-only until the service defines their populated contracts.
+  fatigue risk, and review flag. Each track can also include `player_uid` and
+  `zone` (strings), `jumper_number` (integer) and `max_accel_mps2` (maximum
+  acceleration in m/s², float). All four fields may be omitted or `null`.
 
 These shapes follow player-service commit `e8ef6df`, including its
 `player_tracking/docs/backend_output.md`. The backend upload flow still calls

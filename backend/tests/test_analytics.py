@@ -243,8 +243,18 @@ def service_player():
 
 
 @pytest.mark.parametrize("path", ["api/analysis", "jobs", "status"])
-def test_nested_service_results_survive_public_responses(job_client, service_player, path):
+@pytest.mark.parametrize("track_fields", [
+    pytest.param({}, id="null-track-fields"),
+    pytest.param({
+        "player_uid": "player-42", "jumper_number": 17,
+        "max_accel_mps2": 3.75, "zone": "forward_50",
+    }, id="populated-track-fields"),
+])
+def test_nested_service_results_survive_public_responses(
+    job_client, service_player, path, track_fields
+):
     client, job, _ = job_client
+    service_player["players"][0].update(track_fields)
     job.player_result = service_player
     response = client.get(f"/{path}/{JOB_ID}")
     assert response.status_code == 200, response.text

@@ -186,11 +186,10 @@ class PlayerTrackMetrics(ServicePayload):
     track_id: int
     role: str | None = None
     team: str | None = Field(default=None, description="Colour cluster, not club name.")
-    # The current producer emits only null for these unfinished fields.
-    player_uid: None = None
-    jumper_number: None = None
-    max_accel_mps2: None = None
-    zone: None = None
+    player_uid: str | None = None
+    jumper_number: int | None = None
+    max_accel_mps2: float | None = None
+    zone: str | None = None
     first_seen_s: float | None = None
     last_seen_s: float | None = None
     distance_m: float | None = None
