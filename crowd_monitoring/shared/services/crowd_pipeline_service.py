@@ -309,8 +309,8 @@ def _build_density_extremes(analytics_result: dict, risk_result: dict) -> dict:
     }
 
 
-def process_crowd_detection(data: dict):
-    """Run detection, analytics, and intelligence as one frontend-facing flow."""
+def _run_monitoring_pipeline(data: dict) -> tuple[dict, dict]:
+    """Build the crowd and stadium responses from one processing run."""
     timings: dict[str, float] = {}
 
     with _timed("detection", timings, verbose=False):
@@ -352,6 +352,10 @@ def process_crowd_detection(data: dict):
             "density_extremes": _build_density_extremes(analytics_result, risk_result),
         }
 
+    safety_status = {
+        "fire": "completed",
+        "stampede": "completed" if ENABLE_STAMPEDE else "skipped",
+    }
     with _timed("aggregation", timings, verbose=False):
         aggregated_result = aggregate_stadium_data(
             crowd_data=payload,
@@ -362,28 +366,35 @@ def process_crowd_detection(data: dict):
 
     _print_benchmark_report(detection_result, timings, fire_result, stampede_result)
     payload["stage_timings_ms"] = timings
+    video_timings = detection_result.get("video_processing_timings") or {}
+    crowd_summary = detection_result.get("detection_summary") or {}
+    profile = {
+        "video": {
+            "decoding_ms": round(video_timings.get("decoding_seconds", 0) * 1000, 1),
+            "sampled_frames": video_timings.get("sampled_frames"),
+        },
+        "crowd": {
+            "inference_ms": round(crowd_summary.get("total_detection_seconds", 0) * 1000, 1),
+            "inference_frames": crowd_summary.get("frames_detected"),
+            "device": crowd_summary.get("device"),
+        },
+        **safety_result["profile"],
+    }
+    payload["profile"] = profile
+    aggregated_result["profile"] = profile
+    payload["safety_status"] = safety_status
+    aggregated_result["stage_timings_ms"] = timings
+    aggregated_result["safety_status"] = safety_status
+    return payload, aggregated_result
 
-    return payload
 
-def process_stadium_monitoring(data: dict):
-    """Run crowd, fire, stampede, and stadium aggregation."""
+def process_crowd_detection(data: dict) -> dict:
+    """Return crowd analytics for the frontend."""
+    crowd, _ = _run_monitoring_pipeline(data)
+    return crowd
 
-    crowd_result = process_crowd_detection(data)
 
-    detection_result = process_detection(data)
-
-    safety_result = process_safety_detection(
-        video_data=data,
-        frame_data=detection_result,
-        camera_id=data.get("camera_id", "CAM_02"),
-        zone_id=data.get("zone_id", "ZONE_B"),
-    )
-
-    aggregated_result = aggregate_stadium_data(
-        crowd_data=crowd_result,
-        fire_data=safety_result["fire"],
-        stampede_data=safety_result["stampede"],
-        stadium_id=data.get("stadium_id", "STADIUM_01"),
-    )
-
-    return aggregated_result
+def process_stadium_monitoring(data: dict) -> dict:
+    """Return crowd analytics and stadium safety results."""
+    _, stadium = _run_monitoring_pipeline(data)
+    return stadium

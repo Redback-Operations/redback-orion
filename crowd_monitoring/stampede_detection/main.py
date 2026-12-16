@@ -1,6 +1,7 @@
 """Stampede Detection pipeline entry point."""
 
 from pathlib import Path
+from time import perf_counter
 from typing import Optional, Union
 
 import cv2
@@ -165,10 +166,16 @@ def analyze_stampede(
 
         print("Extracting consecutive frames...")
 
+        extraction_started = perf_counter()
         frames = extract_consecutive_frames(
             video_path=str(video_path),
             output_dir=output_dir,
         )
+
+        profile = {
+            "extraction_ms": round((perf_counter() - extraction_started) * 1000, 1),
+            "extracted_frames": len(frames),
+        }
 
         print(
             f"Extracted {len(frames)} consecutive frames."
@@ -207,6 +214,7 @@ def analyze_stampede(
             video_id=video_id,
             camera_id=resolved_camera_id,
             zone_id=resolved_zone_id,
+            profile=profile,
         )
     finally:
         # The original-video path creates these frames specifically for
@@ -221,6 +229,7 @@ def analyze_stampede(
     return {
         "video_id": video_id,
         "events": events,
+        "profile": profile,
     }
 
 

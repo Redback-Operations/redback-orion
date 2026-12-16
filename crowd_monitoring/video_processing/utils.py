@@ -153,6 +153,10 @@ def get_video_stats(full_input_path):
             if not ret:
                 break
 
+            if frame is None or frame.size == 0:
+                count += 1
+                continue
+
             # Convert the selected frame to grayscale.
             gray = cv2.cvtColor(
                 frame,
