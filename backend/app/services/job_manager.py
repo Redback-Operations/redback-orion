@@ -18,8 +18,16 @@ def get_processing_time(job: Job):
     started_at = getattr(job, "started_at", None)
     completed_at = getattr(job, "completed_at", None)
 
-    if started_at and completed_at:
+    if not started_at:
+        return None
+
+    # If job is completed, use completed_at
+    if completed_at:
         return (completed_at - started_at).total_seconds()
+
+    # If job is still processing, use current time
+    if job.status == "processing":
+        return (_now() - started_at).total_seconds()
 
     return None
 
@@ -237,7 +245,13 @@ async def process_retry(
         except Exception as error:
             failed = get_failed_components(job)
 
-            if failed:
+            if len(failed) == 2:
+                mark_job_failed(
+                    job,
+                    str(error)
+                )
+                job.progress = 0
+            elif failed:
                 job.status = "partial"
                 job.progress = 100
 
@@ -252,6 +266,7 @@ async def process_retry(
                     job,
                     str(error)
                 )
+                job.progress = 0
 
         db.commit()
 
@@ -259,4 +274,41 @@ async def process_retry(
         if own_session:
             db.close()
 
-#update to merge
+
+def finalise_job_state(job: Job):
+    """
+    Finalize job state based on component results.
+    - If both player and crowd results exist: mark as done (100%)
+    - If only one result exists: mark as partial (75%)
+    - If no results exist: mark as failed (0%)
+    """
+    has_player = getattr(job, "player_result", None) is not None
+    has_crowd = getattr(job, "crowd_result", None) is not None
+
+    if has_player and has_crowd:
+        mark_job_complete(job)
+    elif has_player or has_crowd:
+        job.status = "partial"
+        job.progress = 75
+
+        failed = get_failed_components(job)
+        if failed:
+            job.failure_reason = (
+                "Failed components: "
+                + ", ".join(failed)
+            )
+        else:
+            job.failure_reason = (
+                "One or more processing components failed"
+            )
+
+        job.error = job.failure_reason
+        job.completed_at = _now()
+        job.updated_at = _now()
+    else:
+        job.status = "failed"
+        job.progress = 0
+        job.failure_reason = "Both processing components failed"
+        job.error = "Both processing components failed"
+        job.completed_at = _now()
+        job.updated_at = _now()
