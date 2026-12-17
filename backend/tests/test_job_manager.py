@@ -1,3 +1,4 @@
+import pytest
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -12,14 +13,18 @@ from app.services.job_manager import (
     mark_job_complete,
     mark_job_failed,
     mark_job_partial,
-    prepare_retry
+    prepare_retry,
+    finalise_job_state,
+    process_retry,
 )
+import app.services.job_manager as job_manager
 
 
 def make_job():
     now = datetime.utcnow()
 
     return SimpleNamespace(
+        job_id="test-job-id",
         status="processing",
 
         retry_count=0,
@@ -203,9 +208,6 @@ def test_processing_duration():
     assert (
         get_processing_time(job)
         == 20
-<<<<<<< Updated upstream
-    )
-=======
     )
 
 
@@ -296,6 +298,35 @@ def test_finalise_failed_job():
         job.progress
         == 0
     )
+
+
+class FakeDatabase:
+    def __init__(self, job):
+        self.job = job
+        self.committed = False
+
+    def query(self, model):
+        return FakeQuery(self.job)
+
+    def save(self, job):
+        self.job = job
+
+    def commit(self):
+        self.committed = True
+
+    def close(self):
+        pass
+
+
+class FakeQuery:
+    def __init__(self, job):
+        self.job = job
+
+    def filter(self, condition):
+        return self
+
+    def first(self):
+        return self.job
 
 
 @pytest.mark.asyncio
@@ -633,6 +664,3 @@ async def test_missing_job_retry():
         db.committed
         is False
     )
-
-    #update to merge
->>>>>>> Stashed changes

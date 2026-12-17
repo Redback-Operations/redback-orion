@@ -17,6 +17,17 @@ def test_upload_valid_file(client, monkeypatch, mock_db):
     app.dependency_overrides[get_current_user] = override_get_current_user
     monkeypatch.setattr("app.routes.upload.process_video", fake_process_video)
 
+    def fake_get_video_metadata(file_path):
+        return {
+            "width": 1920,
+            "height": 1080,
+            "resolution": "1920x1080",
+            "fps": 30.0,
+            "duration": 10.0,
+        }
+
+    monkeypatch.setattr("app.routes.upload.get_video_metadata", fake_get_video_metadata)
+
     def fake_refresh(job):
         job.job_id = "11111111-1111-1111-1111-111111111111"
         job.created_at = datetime.now(timezone.utc)
